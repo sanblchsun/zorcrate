@@ -5,13 +5,6 @@ project(zor
   DESCRIPTION "Простой бесплатный архиватор для Windows"
   LANGUAGES CXX)
 
-if(NOT WIN32)
-  message(FATAL_ERROR
-    "Zor собирается только под Windows.\n"
-    "Для кросс-компиляции из Linux укажите toolchain:\n"
-    "  cmake -B build -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake")
-endif()
-
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -20,65 +13,103 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
+# Ядро Zor платформенно-независимо, и это сделано сознательно: парсеры
+# форматов и кодеки собираются и проверяются нативно на машине разработчика,
+# а не только через кросс-компиляцию и эмулятор. Цикл правка-тест становится
+# секундным. Программа целиком собирается под Windows.
+if(WIN32)
+  message(STATUS "Сборка: Windows — ядро, платформенный слой и zor.exe")
+else()
+  message(STATUS "Сборка: ${CMAKE_SYSTEM_NAME} — только ядро и его тесты")
+  message(STATUS "  Полная сборка под Windows:")
+  message(STATUS "    cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake")
+endif()
+
 # --------------------------------------------------------------------------
 # Общие настройки компиляции
 # --------------------------------------------------------------------------
 
 add_library(zor_options INTERFACE)
 
-target_compile_definitions(zor_options INTERFACE
-  UNICODE
-  _UNICODE
-  WIN32_LEAN_AND_MEAN
-  NOMINMAX
-  # Минимальная поддерживаемая система — Windows 7.
-  _WIN32_WINNT=0x0601
-)
-
 if(MSVC)
   target_compile_options(zor_options INTERFACE /W4 /permissive- /utf-8)
 else()
   target_compile_options(zor_options INTERFACE
     -Wall -Wextra -Wpedantic
-    -Wno-unknown-pragmas
-    # Интерфейсы COM объявлены как структуры с виртуальными методами и без
-    # виртуального деструктора — так устроен ABI, предупреждение не по делу.
-    -Wno-non-virtual-dtor
+    -Wconversion -Wsign-conversion   # разбор форматов полон приведений типов
+    -Wshadow
   )
-  # Размер важен: Zor должен оставаться маленьким, как 7-Zip.
-  target_link_options(zor_options INTERFACE -Wl,--gc-sections)
   target_compile_options(zor_options INTERFACE -ffunction-sections -fdata-sections)
+  target_link_options(zor_options INTERFACE -Wl,--gc-sections)
+endif()
+
+# Предохранители времени исполнения в отладочной сборке: разбор недоверенных
+# данных — лучшее место для выхода за границы массива.
+option(ZOR_SANITIZERS "Включить проверки адресов и неопределённого поведения" OFF)
+if(ZOR_SANITIZERS AND NOT MSVC AND NOT WIN32)
+  target_compile_options(zor_options INTERFACE -fsanitize=address,undefined -g)
+  target_link_options(zor_options INTERFACE -fsanitize=address,undefined)
 endif()
 
 # --------------------------------------------------------------------------
-# libzor — ядро: работа с архивами через движок 7-Zip
+# libzor — ядро: форматы архивов, кодеки, безопасность
 # --------------------------------------------------------------------------
 
 add_library(zor_core STATIC
-  src/core/zor_prop.cpp
-  src/core/zor_library.cpp
-  src/core/zor_console.cpp
-  src/core/zor_path.cpp
+  src/zor/zor_status.cpp
+  src/zor/io/stream.cpp
+  src/zor/archive/path.cpp
 )
 
 target_include_directories(zor_core PUBLIC src)
-
-target_link_libraries(zor_core
-  PUBLIC zor_options
-  PRIVATE
-    ole32      # PropVariantClear
-    oleaut32   # SysAllocString / SysStringByteLen
-    uuid
-    version    # GetFileVersionInfo — версия движка
-)
+target_link_libraries(zor_core PUBLIC zor_options)
 
 # --------------------------------------------------------------------------
-# zor — консольная программа
+# Платформенный слой и программа — только Windows
 # --------------------------------------------------------------------------
 
-add_executable(zor_cli src/cli/main.cpp)
-set_target_properties(zor_cli PROPERTIES OUTPUT_NAME "zor")
-target_link_libraries(zor_cli PRIVATE zor_core)
+if(WIN32)
+  add_library(zor_platform STATIC
+    src/platform/win/fs.cpp
+    src/platform/win/console.cpp
+  )
+
+  target_compile_definitions(zor_platform PUBLIC
+    UNICODE
+    _UNICODE
+    WIN32_LEAN_AND_MEAN
+    NOMINMAX
+    _WIN32_WINNT=0x0601   # минимальная поддерживаемая система — Windows 7
+  )
+
+  target_link_libraries(zor_platform PUBLIC zor_core)
+
+  add_executable(zor_cli src/cli/main.cpp)
+  set_target_properties(zor_cli PROPERTIES OUTPUT_NAME "zor")
+  target_link_libraries(zor_cli PRIVATE zor_platform)
+
+  # ------------------------------------------------------------------------
+  # Эталонный стенд на 7z.dll
+  #
+  # Не входит в поставку. Нужен, чтобы сверять свои парсеры с заведомо
+  # правильной реализацией: список файлов, размеры и CRC на большом наборе
+  # архивов. Это самый дешёвый способ поймать ошибку в своём разборе.
+  # ------------------------------------------------------------------------
+  option(ZOR_REFERENCE_ENGINE "Собрать эталонный стенд на 7z.dll" ON)
+
+  if(ZOR_REFERENCE_ENGINE)
+    add_library(zor_reference STATIC
+      src/reference/sz_prop.cpp
+      src/reference/sz_library.cpp
+    )
+    target_link_libraries(zor_reference
+      PUBLIC zor_platform
+      PRIVATE ole32 oleaut32 uuid version
+    )
+    target_compile_definitions(zor_reference PUBLIC ZOR_HAS_REFERENCE_ENGINE=1)
+    target_link_libraries(zor_cli PRIVATE zor_reference)
+  endif()
+endif()
 
 # --------------------------------------------------------------------------
 # Тесты

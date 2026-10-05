@@ -1,11 +1,10 @@
-#include "zor_path.h"
+#include "fs.h"
 
 #include <windows.h>
 
 #include <algorithm>
-#include <cwctype>
 
-namespace zor {
+namespace zor::win {
 namespace {
 
 constexpr wchar_t kExtendedPrefix[] = L"\\\\?\\";
@@ -186,135 +185,172 @@ bool CreateDirectories(const std::wstring& path) {
 }
 
 // --------------------------------------------------------------------------
-// Обезвреживание путей из архива
+// Кодировки
 // --------------------------------------------------------------------------
 
-SanitizedPath SanitizeArchivePath(const std::wstring& archive_path) {
-  SanitizedPath result;
-  if (archive_path.empty()) {
-    result.issues |= PathIssue::kEmptyResult;
-    return result;
-  }
-
-  std::wstring work = archive_path;
-
-  // Диск в начале: "C:\Windows\..." или "C:file".
-  if (work.size() >= 2 && work[1] == L':') {
-    work.erase(0, 2);
-    result.issues |= PathIssue::kDriveLetter;
-  }
-
-  // Ведущие слэши делают путь абсолютным от корня текущего диска.
-  size_t lead = 0;
-  while (lead < work.size() && IsSlash(work[lead])) ++lead;
-  if (lead > 0) {
-    work.erase(0, lead);
-    result.issues |= PathIssue::kLeadingSlash;
-  }
-
-  // Разбираем по компонентам и собираем заново, отслеживая глубину.
-  std::vector<std::wstring> parts;
-  size_t i = 0;
-  while (i <= work.size()) {
-    const size_t slash = work.find_first_of(L"\\/", i);
-    const size_t end = (slash == std::wstring::npos) ? work.size() : slash;
-    std::wstring part = work.substr(i, end - i);
-
-    if (part == L"..") {
-      // Главная проверка: ".." убирается, а не применяется. Если выходить
-      // уже некуда, компонент просто отбрасывается — наружу не выпускаем.
-      if (!parts.empty()) parts.pop_back();
-      result.issues |= PathIssue::kParentTraversal;
-    } else if (part == L"." || part.empty()) {
-      // Пустые компоненты от "a//b" и "." просто пропускаем.
-    } else {
-      // Альтернативный поток NTFS: "file.txt:hidden" пишет скрытые данные.
-      const size_t colon = part.find(L':');
-      if (colon != std::wstring::npos) {
-        part.erase(colon);
-        result.issues |= PathIssue::kAlternateDataStream;
-        if (part.empty()) {
-          if (slash == std::wstring::npos) break;
-          i = slash + 1;
-          continue;
-        }
-      }
-
-      // Недопустимые символы заменяем, а не отбрасываем компонент: иначе
-      // файлы из архивов Unix с '*' или '?' в имени потерялись бы.
-      for (wchar_t& c : part) {
-        if (IsInvalidNameChar(c)) {
-          c = L'_';
-          result.issues |= PathIssue::kInvalidCharacter;
-        }
-      }
-
-      // Windows молча отбрасывает концевые точки и пробелы, из-за чего
-      // "evil.exe." и "evil.exe" оказываются одним файлом.
-      const size_t last_good = part.find_last_not_of(L". ");
-      if (last_good == std::wstring::npos) {
-        // Имя состояло только из точек и пробелов.
-        result.issues |= PathIssue::kTrailingDotOrSpace;
-        if (slash == std::wstring::npos) break;
-        i = slash + 1;
-        continue;
-      }
-      if (last_good + 1 != part.size()) {
-        part.erase(last_good + 1);
-        result.issues |= PathIssue::kTrailingDotOrSpace;
-      }
-
-      if (IsReservedDeviceName(part)) {
-        part = L"_" + part;
-        result.issues |= PathIssue::kReservedName;
-      }
-
-      parts.push_back(std::move(part));
-    }
-
-    if (slash == std::wstring::npos) break;
-    i = slash + 1;
-  }
-
-  if (parts.empty()) {
-    result.issues |= PathIssue::kEmptyResult;
-    return result;
-  }
-
-  for (size_t p = 0; p < parts.size(); ++p) {
-    if (p != 0) result.value += L'\\';
-    result.value += parts[p];
-  }
-  return result;
-}
-
-std::wstring DescribePathIssues(PathIssue issues) {
-  if (issues == PathIssue::kNone) return std::wstring();
-
-  std::wstring out;
-  const auto add = [&out](const wchar_t* text) {
-    if (!out.empty()) out += L", ";
-    out += text;
-  };
-
-  if (HasIssue(issues, PathIssue::kParentTraversal)) {
-    add(L"выход за пределы каталога");
-  }
-  if (HasIssue(issues, PathIssue::kDriveLetter)) add(L"абсолютный путь с диском");
-  if (HasIssue(issues, PathIssue::kLeadingSlash)) add(L"путь от корня");
-  if (HasIssue(issues, PathIssue::kReservedName)) add(L"имя устройства DOS");
-  if (HasIssue(issues, PathIssue::kInvalidCharacter)) {
-    add(L"недопустимые символы");
-  }
-  if (HasIssue(issues, PathIssue::kTrailingDotOrSpace)) {
-    add(L"точка или пробел на конце");
-  }
-  if (HasIssue(issues, PathIssue::kAlternateDataStream)) {
-    add(L"альтернативный поток NTFS");
-  }
-  if (HasIssue(issues, PathIssue::kEmptyResult)) add(L"пустое имя");
-
+std::wstring Utf8ToWide(const std::string& text) {
+  if (text.empty()) return std::wstring();
+  const int needed = MultiByteToWideChar(CP_UTF8, 0, text.data(),
+                                         static_cast<int>(text.size()),
+                                         nullptr, 0);
+  if (needed <= 0) return std::wstring();
+  std::wstring out(static_cast<size_t>(needed), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                      out.data(), needed);
   return out;
 }
 
-}  // namespace zor
+std::string WideToUtf8(const std::wstring& text) {
+  if (text.empty()) return std::string();
+  const int needed = WideCharToMultiByte(CP_UTF8, 0, text.data(),
+                                         static_cast<int>(text.size()),
+                                         nullptr, 0, nullptr, nullptr);
+  if (needed <= 0) return std::string();
+  std::string out(static_cast<size_t>(needed), '\0');
+  WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
+                      out.data(), needed, nullptr, nullptr);
+  return out;
+}
+
+std::wstring ResolveOutputPath(const std::wstring& target_dir,
+                               const std::string& sanitized_relative) {
+  std::wstring tail = Utf8ToWide(sanitized_relative);
+  // Ядро отдаёт путь с '/', файловой системе Windows нужен '\'.
+  std::replace(tail.begin(), tail.end(), L'/', L'\\');
+  return JoinPath(target_dir, tail);
+}
+
+// --------------------------------------------------------------------------
+// Файловые потоки
+// --------------------------------------------------------------------------
+
+namespace {
+
+// Обёртка над дескриптором: закрывает его в деструкторе.
+class FileHandle {
+ public:
+  explicit FileHandle(HANDLE handle) : handle_(handle) {}
+  ~FileHandle() {
+    if (handle_ != INVALID_HANDLE_VALUE) CloseHandle(handle_);
+  }
+
+  FileHandle(const FileHandle&) = delete;
+  FileHandle& operator=(const FileHandle&) = delete;
+
+  HANDLE get() const { return handle_; }
+
+ private:
+  HANDLE handle_;
+};
+
+std::string LastErrorText(const char* action) {
+  return std::string(action) + ", код Windows " +
+         std::to_string(GetLastError());
+}
+
+class WinFileReader : public SeekableReader {
+ public:
+  WinFileReader(HANDLE handle, uint64_t size)
+      : handle_(handle), size_(size) {}
+
+  Result<size_t> Read(void* buffer, size_t size) override {
+    if (size == 0) return size_t{0};
+    // ReadFile принимает DWORD, большой запрос читаем частями.
+    const DWORD chunk = static_cast<DWORD>(
+        std::min<size_t>(size, 32u * 1024u * 1024u));
+    DWORD got = 0;
+    if (!ReadFile(handle_.get(), buffer, chunk, &got, nullptr)) {
+      return Fail(Error::kIoRead, LastErrorText("чтение файла"));
+    }
+    position_ += got;
+    return static_cast<size_t>(got);
+  }
+
+  Status Seek(uint64_t position) override {
+    LARGE_INTEGER target;
+    target.QuadPart = static_cast<LONGLONG>(position);
+    LARGE_INTEGER result;
+    if (!SetFilePointerEx(handle_.get(), target, &result, FILE_BEGIN)) {
+      return Fail(Error::kIoSeek, LastErrorText("перемещение по файлу"));
+    }
+    position_ = static_cast<uint64_t>(result.QuadPart);
+    return Status::Ok();
+  }
+
+  uint64_t Position() const override { return position_; }
+  uint64_t Size() const override { return size_; }
+
+ private:
+  FileHandle handle_;
+  uint64_t size_;
+  uint64_t position_ = 0;
+};
+
+class WinFileWriter : public Writer {
+ public:
+  explicit WinFileWriter(HANDLE handle) : handle_(handle) {}
+
+  Status Write(const void* buffer, size_t size) override {
+    const auto* in = static_cast<const uint8_t*>(buffer);
+    size_t done = 0;
+    while (done < size) {
+      const DWORD chunk = static_cast<DWORD>(
+          std::min<size_t>(size - done, 32u * 1024u * 1024u));
+      DWORD written = 0;
+      if (!WriteFile(handle_.get(), in + done, chunk, &written, nullptr)) {
+        return Fail(Error::kIoWrite, LastErrorText("запись файла"));
+      }
+      if (written == 0) {
+        return Fail(Error::kIoWrite, "запись файла не продвигается");
+      }
+      done += written;
+    }
+    return Status::Ok();
+  }
+
+  Status Flush() override {
+    // Принудительный сброс на диск здесь не делается намеренно: он замедляет
+    // распаковку в разы, а при сбое архив всё равно можно распаковать заново.
+    return Status::Ok();
+  }
+
+ private:
+  FileHandle handle_;
+};
+
+}  // namespace
+
+Result<SeekableReaderPtr> OpenFileReader(const std::wstring& path) {
+  const std::wstring full = ToExtendedPath(path);
+  // FILE_SHARE_READ: архив можно открыть, даже если его читает кто-то ещё.
+  HANDLE handle = CreateFileW(full.c_str(), GENERIC_READ,
+                              FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return Fail(Error::kIoOpen,
+                WideToUtf8(path) + ": " + LastErrorText("открытие"));
+  }
+
+  LARGE_INTEGER size;
+  if (!GetFileSizeEx(handle, &size)) {
+    CloseHandle(handle);
+    return Fail(Error::kIoOpen,
+                WideToUtf8(path) + ": " + LastErrorText("определение размера"));
+  }
+
+  return SeekableReaderPtr(
+      new WinFileReader(handle, static_cast<uint64_t>(size.QuadPart)));
+}
+
+Result<WriterPtr> CreateFileWriter(const std::wstring& path) {
+  const std::wstring full = ToExtendedPath(path);
+  HANDLE handle = CreateFileW(full.c_str(), GENERIC_WRITE, 0, nullptr,
+                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return Fail(Error::kIoOpen,
+                WideToUtf8(path) + ": " + LastErrorText("создание"));
+  }
+  return WriterPtr(new WinFileWriter(handle));
+}
+
+}  // namespace zor::win

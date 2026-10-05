@@ -21,3 +21,5 @@ tests/data/generated/
 .vscode/
 .idea/
 *.swp
+build-native/
+build-win/

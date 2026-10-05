@@ -1,18 +1,22 @@
-# Тесты собираются в один exe и запускаются через wine при кросс-компиляции.
+# Тесты ядра. Собираются и выполняются на любой платформе, в том числе
+# нативно на машине разработчика — там они и запускаются чаще всего.
 
 add_executable(zor_tests
-  test_main.cpp
-  test_paths.cpp
-  test_prop.cpp
-  test_path_security.cpp
+  native/main.cpp
+  native/test_path.cpp
+  native/test_stream.cpp
 )
 
 target_link_libraries(zor_tests PRIVATE zor_core)
+target_include_directories(zor_tests PRIVATE native)
 
 add_test(NAME zor_tests COMMAND zor_tests)
 
-# При сборке из Linux тесты — обычные Windows-программы, их запускает wine.
-if(CMAKE_CROSSCOMPILING AND CMAKE_CROSSCOMPILING_EMULATOR)
-  set_tests_properties(zor_tests PROPERTIES
-    ENVIRONMENT "WINEDEBUG=-all")
+# Под Windows-сборкой на Linux тесты — обычные exe, их запускает wine.
+if(CMAKE_CROSSCOMPILING AND WIN32)
+  find_program(WINE_EXECUTABLE wine)
+  if(WINE_EXECUTABLE)
+    set_property(TEST zor_tests PROPERTY
+      ENVIRONMENT "WINEDEBUG=-all")
+  endif()
 endif()
