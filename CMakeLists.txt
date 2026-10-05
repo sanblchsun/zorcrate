@@ -59,6 +59,11 @@ add_library(zor_core STATIC
   src/zor/zor_status.cpp
   src/zor/io/stream.cpp
   src/zor/archive/path.cpp
+  src/zor/codec/crc32.cpp
+  src/zor/io/file_stream.cpp
+  src/zor/archive/limits.cpp
+  src/zor/archive/reader.cpp
+  src/zor/format/tar/tar_reader.cpp
 )
 
 target_include_directories(zor_core PUBLIC src)
@@ -109,6 +114,18 @@ if(WIN32)
     target_compile_definitions(zor_reference PUBLIC ZOR_HAS_REFERENCE_ENGINE=1)
     target_link_libraries(zor_cli PRIVATE zor_reference)
   endif()
+endif()
+
+# --------------------------------------------------------------------------
+# Средства разработки: сверка своих парсеров с эталонными архиваторами.
+# В поставку не входят.
+# --------------------------------------------------------------------------
+
+option(ZOR_BUILD_TOOLS "Собирать средства разработки" ON)
+
+if(ZOR_BUILD_TOOLS)
+  add_executable(zor_probe tools/probe.cpp)
+  target_link_libraries(zor_probe PRIVATE zor_core)
 endif()
 
 # --------------------------------------------------------------------------
