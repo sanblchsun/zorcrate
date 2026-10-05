@@ -1,0 +1,23 @@
+# сборка
+build/
+build-*/
+dist/
+*.o
+*.obj
+*.a
+*.exe
+*.dll
+*.pdb
+
+# бинарники 7-Zip подтягиваются scripts/fetch-7zip.sh, в git их не держим
+runtime/x64/*.dll
+runtime/x86/*.dll
+third_party/download/
+
+# тестовые данные генерируются
+tests/data/generated/
+
+# редакторы
+.vscode/
+.idea/
+*.swp
