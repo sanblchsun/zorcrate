@@ -4,7 +4,9 @@
 Проверяется не только список файлов, но и CRC каждого распакованного файла:
 совпадение имён ничего не говорит о правильности распаковки данных.
 
-    scripts/verify-against-reference.py build-native/zor_probe архив.tar ...
+Эталон выбирается по расширению: tar для tar-архивов, unzip для zip.
+
+    scripts/verify-against-reference.py build-native/zor_probe архив.zip ...
 """
 
 import os
@@ -15,13 +17,28 @@ import tempfile
 import zlib
 
 
+def reference_command(archive, out_dir):
+    """Команда эталонной распаковки для этого вида архива."""
+    lowered = archive.lower()
+    if lowered.endswith(".zip") or lowered.endswith(".jar"):
+        # -qq тихо, -o перезаписывать без вопросов.
+        return ["unzip", "-qq", "-o", archive, "-d", out_dir]
+    return ["tar", "-xf", archive, "-C", out_dir]
+
+
 def reference_contents(archive, work_dir):
     """Распаковывает архив системным средством и считает CRC каждого файла."""
     out_dir = os.path.join(work_dir, "reference")
     shutil.rmtree(out_dir, ignore_errors=True)
     os.makedirs(out_dir)
 
-    subprocess.run(["tar", "-xf", archive, "-C", out_dir], check=True)
+    completed = subprocess.run(reference_command(archive, out_dir),
+                               capture_output=True, text=True)
+    # unzip возвращает 1, когда распаковал успешно, но о чём-то предупредил:
+    # например, о посторонних данных перед архивом у самораспаковывающихся.
+    # Это не повод отказываться от сверки.
+    if completed.returncode > 1:
+        raise RuntimeError(f"эталон не справился: {completed.stderr.strip()}")
 
     result = {}
     for root, _, files in os.walk(out_dir):

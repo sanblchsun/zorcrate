@@ -59,6 +59,8 @@ add_library(zor_core STATIC
   src/zor/zor_status.cpp
   src/zor/io/stream.cpp
   src/zor/archive/path.cpp
+  src/zor/archive/dos_time.cpp
+  src/zor/codec/charset.cpp
   src/zor/codec/crc32.cpp
   src/zor/codec/bit_reader.cpp
   src/zor/codec/inflate.cpp
@@ -66,6 +68,7 @@ add_library(zor_core STATIC
   src/zor/archive/limits.cpp
   src/zor/archive/reader.cpp
   src/zor/format/tar/tar_reader.cpp
+  src/zor/format/zip/zip_reader.cpp
 )
 
 target_include_directories(zor_core PUBLIC src)

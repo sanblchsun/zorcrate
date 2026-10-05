@@ -1,0 +1,127 @@
+#include "charset.h"
+
+namespace zor {
+namespace {
+
+#include "charset_tables.inc"
+
+// Записывает кодовую точку в UTF-8.
+void AppendUtf8(std::string* out, uint32_t code_point) {
+  if (code_point < 0x80) {
+    out->push_back(static_cast<char>(code_point));
+  } else if (code_point < 0x800) {
+    out->push_back(static_cast<char>(0xC0 | (code_point >> 6)));
+    out->push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
+  } else if (code_point < 0x10000) {
+    out->push_back(static_cast<char>(0xE0 | (code_point >> 12)));
+    out->push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
+    out->push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
+  } else {
+    out->push_back(static_cast<char>(0xF0 | (code_point >> 18)));
+    out->push_back(static_cast<char>(0x80 | ((code_point >> 12) & 0x3F)));
+    out->push_back(static_cast<char>(0x80 | ((code_point >> 6) & 0x3F)));
+    out->push_back(static_cast<char>(0x80 | (code_point & 0x3F)));
+  }
+}
+
+const uint16_t* TableFor(Charset charset) {
+  switch (charset) {
+    case Charset::kCp437:  return kCP437High;
+    case Charset::kCp866:  return kCP866High;
+    case Charset::kCp1251: return kCP1251High;
+    case Charset::kCp850:  return kCP850High;
+    case Charset::kCp852:  return kCP852High;
+    case Charset::kUtf8:   return nullptr;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+std::string DecodeToUtf8(const std::string& bytes, Charset charset) {
+  if (charset == Charset::kUtf8) return bytes;
+
+  const uint16_t* table = TableFor(charset);
+  if (table == nullptr) return bytes;
+
+  std::string out;
+  // Имена преимущественно из ASCII, поэтому запас равен исходной длине.
+  out.reserve(bytes.size());
+
+  for (const char raw : bytes) {
+    const uint8_t byte = static_cast<uint8_t>(raw);
+    if (byte < 0x80) {
+      out.push_back(raw);
+    } else {
+      AppendUtf8(&out, table[byte - 0x80]);
+    }
+  }
+  return out;
+}
+
+bool IsValidUtf8(const std::string& bytes) {
+  size_t i = 0;
+  const size_t size = bytes.size();
+
+  while (i < size) {
+    const uint8_t byte = static_cast<uint8_t>(bytes[i]);
+
+    if (byte < 0x80) {
+      ++i;
+      continue;
+    }
+
+    // Определяем длину последовательности и наименьшую допустимую точку:
+    // переизбыточная запись (например, ASCII в двух байтах) недопустима и
+    // служит признаком того, что это не UTF-8.
+    size_t length = 0;
+    uint32_t code_point = 0;
+    uint32_t lowest = 0;
+
+    if ((byte & 0xE0) == 0xC0) {
+      length = 2;
+      code_point = byte & 0x1Fu;
+      lowest = 0x80;
+    } else if ((byte & 0xF0) == 0xE0) {
+      length = 3;
+      code_point = byte & 0x0Fu;
+      lowest = 0x800;
+    } else if ((byte & 0xF8) == 0xF0) {
+      length = 4;
+      code_point = byte & 0x07u;
+      lowest = 0x10000;
+    } else {
+      return false;  // одиночный байт продолжения или недопустимый префикс
+    }
+
+    if (i + length > size) return false;
+
+    for (size_t k = 1; k < length; ++k) {
+      const uint8_t continuation = static_cast<uint8_t>(bytes[i + k]);
+      if ((continuation & 0xC0) != 0x80) return false;
+      code_point = (code_point << 6) | (continuation & 0x3Fu);
+    }
+
+    if (code_point < lowest) return false;        // переизбыточная запись
+    if (code_point > 0x10FFFF) return false;      // вне диапазона Unicode
+    // Половины суррогатных пар в UTF-8 не кодируются.
+    if (code_point >= 0xD800 && code_point <= 0xDFFF) return false;
+
+    i += length;
+  }
+  return true;
+}
+
+const char* CharsetName(Charset charset) {
+  switch (charset) {
+    case Charset::kUtf8:   return "UTF-8";
+    case Charset::kCp437:  return "CP437";
+    case Charset::kCp866:  return "CP866";
+    case Charset::kCp1251: return "CP1251";
+    case Charset::kCp850:  return "CP850";
+    case Charset::kCp852:  return "CP852";
+  }
+  return "неизвестная";
+}
+
+}  // namespace zor

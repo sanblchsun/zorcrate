@@ -1,0 +1,684 @@
+// Разбор ZIP на данных, которые системный архиватор не создаёт: имена в
+// однобайтовых кодировках без признака, поля ZIP64, повреждённые записи,
+// неподдерживаемые методы.
+//
+// Сверка с unzip на обычных архивах выполняется
+// scripts/verify-against-reference.py.
+
+#include "framework.h"
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "zor/codec/crc32.h"
+#include "zor/format/zip/zip_reader.h"
+#include "zor/io/stream.h"
+
+namespace {
+
+// Сборщик архивов ZIP. Пишет только записи без сжатия: цель — проверять
+// разбор структуры, а правильность распаковки deflate уже доказана сверкой
+// с zlib.
+class ZipBuilder {
+ public:
+  struct Options {
+    std::string name;
+    std::string content;
+    uint16_t flags = 0;
+    uint16_t method = 0;           // Store
+    uint16_t dos_time = 0x4800;    // 09:00:00
+    uint16_t dos_date = 0x5921;    // 2024-09-01
+    uint32_t external_attributes = 0;
+    uint8_t host_system = 0;       // MS-DOS
+    std::string extra;             // дополнительные поля записи
+    bool break_crc = false;
+    // Записать в поля размеров заполнитель, а значения — в поле ZIP64.
+    bool use_zip64_sizes = false;
+  };
+
+  void Add(const Options& options) {
+    Record record;
+    record.options = options;
+    record.local_offset = data_.size();
+    record.crc = zor::ComputeCrc32(options.content.data(),
+                                   options.content.size());
+    if (options.break_crc) record.crc ^= 0xFFFFFFFF;
+
+    const uint32_t size_field =
+        options.use_zip64_sizes
+            ? 0xFFFFFFFFu
+            : static_cast<uint32_t>(options.content.size());
+
+    std::string zip64_extra;
+    if (options.use_zip64_sizes) {
+      // Поле ZIP64: несжатый размер, затем сжатый, по восемь байт.
+      zip64_extra.resize(4 + 16);
+      PutLe16(&zip64_extra[0], 0x0001);
+      PutLe16(&zip64_extra[2], 16);
+      PutLe64(&zip64_extra[4], options.content.size());
+      PutLe64(&zip64_extra[12], options.content.size());
+    }
+    const std::string extra = zip64_extra + options.extra;
+    record.extra = extra;
+
+    // Локальный заголовок.
+    std::string header(30, '\0');
+    PutLe32(&header[0], 0x04034B50);
+    PutLe16(&header[4], 20);                      // версия
+    PutLe16(&header[6], options.flags);
+    PutLe16(&header[8], options.method);
+    PutLe16(&header[10], options.dos_time);
+    PutLe16(&header[12], options.dos_date);
+    PutLe32(&header[14], record.crc);
+    PutLe32(&header[18], size_field);
+    PutLe32(&header[22], size_field);
+    PutLe16(&header[26], static_cast<uint16_t>(options.name.size()));
+    PutLe16(&header[28], static_cast<uint16_t>(extra.size()));
+
+    data_ += header;
+    data_ += options.name;
+    data_ += extra;
+    data_ += options.content;
+
+    records_.push_back(std::move(record));
+  }
+
+  void AddFile(const std::string& name, const std::string& content) {
+    Options options;
+    options.name = name;
+    options.content = content;
+    Add(options);
+  }
+
+  void AddDirectory(const std::string& name) {
+    Options options;
+    options.name = name.back() == '/' ? name : name + "/";
+    options.external_attributes = 0x10;   // атрибут каталога в DOS
+    Add(options);
+  }
+
+  // Завершает архив: оглавление и запись конца.
+  void Finish(const std::string& archive_comment = "") {
+    const size_t directory_offset = data_.size();
+
+    for (const Record& record : records_) {
+      const uint32_t size_field =
+          record.options.use_zip64_sizes
+              ? 0xFFFFFFFFu
+              : static_cast<uint32_t>(record.options.content.size());
+
+      std::string entry(46, '\0');
+      PutLe32(&entry[0], 0x02014B50);
+      PutLe16(&entry[4], static_cast<uint16_t>(
+                             (record.options.host_system << 8) | 20));
+      PutLe16(&entry[6], 20);
+      PutLe16(&entry[8], record.options.flags);
+      PutLe16(&entry[10], record.options.method);
+      PutLe16(&entry[12], record.options.dos_time);
+      PutLe16(&entry[14], record.options.dos_date);
+      PutLe32(&entry[16], record.crc);
+      PutLe32(&entry[20], size_field);
+      PutLe32(&entry[24], size_field);
+      PutLe16(&entry[28], static_cast<uint16_t>(record.options.name.size()));
+      PutLe16(&entry[30], static_cast<uint16_t>(record.extra.size()));
+      PutLe16(&entry[32], 0);                    // комментарий записи
+      PutLe16(&entry[34], 0);                    // номер тома
+      PutLe16(&entry[36], 0);                    // внутренние атрибуты
+      PutLe32(&entry[38], record.options.external_attributes);
+      PutLe32(&entry[42], static_cast<uint32_t>(record.local_offset));
+
+      data_ += entry;
+      data_ += record.options.name;
+      data_ += record.extra;
+    }
+
+    const size_t directory_size = data_.size() - directory_offset;
+
+    std::string end(22, '\0');
+    PutLe32(&end[0], 0x06054B50);
+    PutLe16(&end[4], 0);                         // номер тома
+    PutLe16(&end[6], 0);                         // том с оглавлением
+    PutLe16(&end[8], static_cast<uint16_t>(records_.size()));
+    PutLe16(&end[10], static_cast<uint16_t>(records_.size()));
+    PutLe32(&end[12], static_cast<uint32_t>(directory_size));
+    PutLe32(&end[16], static_cast<uint32_t>(directory_offset));
+    PutLe16(&end[20], static_cast<uint16_t>(archive_comment.size()));
+
+    data_ += end;
+    data_ += archive_comment;
+  }
+
+  // Посторонние данные перед архивом: так устроены самораспаковывающиеся.
+  void PrependPrefix(const std::string& prefix) { data_ = prefix + data_; }
+
+  const std::string& data() const { return data_; }
+
+  std::vector<uint8_t> bytes() const {
+    return std::vector<uint8_t>(data_.begin(), data_.end());
+  }
+
+ private:
+  struct Record {
+    Options options;
+    size_t local_offset = 0;
+    uint32_t crc = 0;
+    std::string extra;
+  };
+
+  static void PutLe16(char* at, uint16_t value) {
+    zor::WriteLe16(reinterpret_cast<uint8_t*>(at), value);
+  }
+  static void PutLe32(char* at, uint32_t value) {
+    zor::WriteLe32(reinterpret_cast<uint8_t*>(at), value);
+  }
+  static void PutLe64(char* at, uint64_t value) {
+    zor::WriteLe64(reinterpret_cast<uint8_t*>(at), value);
+  }
+
+  std::string data_;
+  std::vector<Record> records_;
+};
+
+// Собирает распакованное содержимое по именам.
+class CollectingSink : public zor::ExtractSink {
+ public:
+  zor::Result<zor::Writer*> BeginEntry(size_t, const zor::Entry& entry) override {
+    if (!entry.has_content()) return nullptr;
+    writers_.push_back(std::make_unique<zor::MemoryWriter>());
+    paths_.push_back(entry.path);
+    return writers_.back().get();
+  }
+
+  zor::Status EndEntry(size_t, const zor::Entry&,
+                       const zor::Status& result) override {
+    results_.push_back(result);
+    return zor::Status::Ok();
+  }
+
+  std::string ContentOf(const std::string& path) const {
+    for (size_t i = 0; i < paths_.size(); ++i) {
+      if (paths_[i] == path) {
+        const auto& bytes = writers_[i]->data();
+        return std::string(bytes.begin(), bytes.end());
+      }
+    }
+    return std::string();
+  }
+
+ private:
+  std::vector<std::unique_ptr<zor::MemoryWriter>> writers_;
+  std::vector<std::string> paths_;
+  std::vector<zor::Status> results_;
+};
+
+}  // namespace
+
+ZOR_TEST(Zip_читает_простой_архив) {
+  ZipBuilder builder;
+  builder.AddFile("hello.txt", "world");
+  builder.AddFile("second.txt", "data");
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+
+  ZOR_EXPECT_EQ(archive.value()->EntryCount(), size_t{2});
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path, std::string("hello.txt"));
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).size, uint64_t{5});
+
+  CollectingSink sink;
+  ZOR_EXPECT_OK(archive.value()->Extract({}, &sink));
+  ZOR_EXPECT_EQ(sink.ContentOf("hello.txt"), std::string("world"));
+  ZOR_EXPECT_EQ(sink.ContentOf("second.txt"), std::string("data"));
+}
+
+ZOR_TEST(Zip_находит_оглавление_за_комментарием) {
+  // Запись конца архива лежит не в последних байтах: за ней комментарий,
+  // и её приходится искать перебором назад.
+  ZipBuilder builder;
+  builder.AddFile("file.txt", "content");
+  builder.Finish(std::string(40000, 'K'));   // комментарий на 40 КБ
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_EQ(archive.value()->EntryCount(), size_t{1});
+  ZOR_EXPECT_EQ(archive.value()->info().comment.size(), size_t{40000});
+}
+
+ZOR_TEST(Zip_не_принимает_случайное_совпадение_сигнатуры) {
+  // Байты PK\5\6 могут встретиться внутри сжатых данных. Отличить настоящую
+  // запись конца позволяет только согласованность длины комментария.
+  ZipBuilder builder;
+  builder.AddFile("file.txt", std::string("\x50\x4B\x05\x06", 4) +
+                                  std::string(30, '\0'));
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  // Найдена должна быть настоящая запись, а не подделка внутри данных.
+  ZOR_EXPECT_EQ(archive.value()->EntryCount(), size_t{1});
+}
+
+ZOR_TEST(Zip_читает_размеры_из_поля_ZIP64) {
+  // Поля размеров заполнены единицами, настоящие значения — в поле ZIP64.
+  // Без его разбора размер получился бы равным 4 ГБ минус один байт.
+  ZipBuilder::Options options;
+  options.name = "big.bin";
+  options.content = "содержимое";
+  options.use_zip64_sizes = true;
+
+  ZipBuilder builder;
+  builder.Add(options);
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).size,
+                static_cast<uint64_t>(options.content.size()));
+
+  CollectingSink sink;
+  ZOR_EXPECT_OK(archive.value()->Extract({}, &sink));
+  ZOR_EXPECT_EQ(sink.ContentOf("big.bin"), options.content);
+}
+
+ZOR_TEST(Zip_имя_с_признаком_UTF8_не_перекодируется) {
+  ZipBuilder::Options options;
+  options.name = "документы/отчёт.txt";
+  options.content = "данные";
+  options.flags = 1 << 11;   // признак UTF-8
+
+  ZipBuilder builder;
+  builder.Add(options);
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path,
+                std::string("документы/отчёт.txt"));
+}
+
+ZOR_TEST(Zip_имя_в_CP866_переводится_по_настройке) {
+  // Байты имени "привет.txt" в русской кодировке DOS.
+  const std::string cp866_name = "\xAF\xE0\xA8\xA2\xA5\xE2.txt";
+
+  ZipBuilder builder;
+  builder.AddFile(cp866_name, "x");
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+
+  // По умолчанию применяется стандартная для формата CP437, и результат
+  // ожидаемо не похож на исходное имя.
+  {
+    zor::MemoryReader source(bytes);
+    auto archive = zor::zip::Open(&source, zor::OpenOptions());
+    ZOR_EXPECT_TRUE(archive.ok());
+    if (archive.ok()) {
+      ZOR_EXPECT_FALSE(archive.value()->EntryAt(0).path ==
+                       std::string("привет.txt"));
+    }
+  }
+
+  // С указанной кодировкой имя восстанавливается верно.
+  {
+    zor::zip::ZipOpenOptions options;
+    options.fallback_charset = zor::Charset::kCp866;
+    zor::MemoryReader source(bytes);
+    auto archive = zor::zip::Open(&source, options);
+    ZOR_EXPECT_TRUE(archive.ok());
+    if (archive.ok()) {
+      ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path,
+                    std::string("привет.txt"));
+    }
+  }
+}
+
+ZOR_TEST(Zip_распознаёт_UTF8_без_признака) {
+  // Программы под Unix часто пишут UTF-8, не выставляя признак. Трактовать
+  // такое имя как однобайтовое — значит исказить его наверняка.
+  ZipBuilder builder;
+  builder.AddFile("файл.txt", "x");   // UTF-8, флага нет
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path, std::string("файл.txt"));
+}
+
+ZOR_TEST(Zip_предпочитает_имя_из_поля_InfoZip) {
+  // Поле Info-ZIP содержит имя в UTF-8 и контрольную сумму однобайтового
+  // имени: по ней видно, что поле ещё действительно.
+  const std::string legacy_name = "PRIVET.TXT";
+  const std::string unicode_name = "привет.txt";
+
+  std::string field;
+  field.resize(4);
+  zor::WriteLe16(reinterpret_cast<uint8_t*>(&field[0]), 0x7075);
+  zor::WriteLe16(reinterpret_cast<uint8_t*>(&field[2]),
+                 static_cast<uint16_t>(5 + unicode_name.size()));
+  field += '\x01';                                  // версия поля
+  std::string crc_bytes(4, '\0');
+  zor::WriteLe32(reinterpret_cast<uint8_t*>(&crc_bytes[0]),
+                 zor::ComputeCrc32(legacy_name.data(), legacy_name.size()));
+  field += crc_bytes;
+  field += unicode_name;
+
+  ZipBuilder::Options options;
+  options.name = legacy_name;
+  options.content = "x";
+  options.extra = field;
+
+  ZipBuilder builder;
+  builder.Add(options);
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path, unicode_name);
+}
+
+ZOR_TEST(Zip_не_доверяет_устаревшему_полю_InfoZip) {
+  // Если однобайтовое имя изменили, а поле нет, контрольная сумма не
+  // совпадёт, и полем пользоваться нельзя.
+  std::string field;
+  field.resize(4);
+  zor::WriteLe16(reinterpret_cast<uint8_t*>(&field[0]), 0x7075);
+  zor::WriteLe16(reinterpret_cast<uint8_t*>(&field[2]), 5 + 6);
+  field += '\x01';
+  field += std::string(4, '\0');    // неверная контрольная сумма
+  field += "other!";
+
+  ZipBuilder::Options options;
+  options.name = "actual.txt";
+  options.content = "x";
+  options.extra = field;
+
+  ZipBuilder builder;
+  builder.Add(options);
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path, std::string("actual.txt"));
+}
+
+ZOR_TEST(Zip_читает_время_из_дополнительного_поля) {
+  // Метка DOS имеет точность 2 секунды и не содержит часового пояса, а
+  // поле 0x5455 хранит настоящее время UTC в секундах.
+  std::string field;
+  field.resize(4);
+  zor::WriteLe16(reinterpret_cast<uint8_t*>(&field[0]), 0x5455);
+  zor::WriteLe16(reinterpret_cast<uint8_t*>(&field[2]), 5);
+  field += '\x01';                                  // присутствует mtime
+  std::string time_bytes(4, '\0');
+  zor::WriteLe32(reinterpret_cast<uint8_t*>(&time_bytes[0]), 1700000001u);
+  field += time_bytes;
+
+  ZipBuilder::Options options;
+  options.name = "file.txt";
+  options.content = "x";
+  options.extra = field;
+
+  ZipBuilder builder;
+  builder.Add(options);
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+
+  const zor::Entry& entry = archive.value()->EntryAt(0);
+  ZOR_EXPECT_TRUE(entry.modified.has_value());
+  if (entry.modified) {
+    // Нечётное число секунд доказывает, что взято поле, а не метка DOS:
+    // та хранит только половины секунд.
+    ZOR_EXPECT_EQ(entry.modified->unix_seconds, int64_t{1700000001});
+  }
+}
+
+ZOR_TEST(Zip_распознаёт_каталоги) {
+  ZipBuilder builder;
+  builder.AddDirectory("folder");
+  builder.AddFile("folder/file.txt", "x");
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+
+  ZOR_EXPECT_TRUE(archive.value()->EntryAt(0).is_dir());
+  // Завершающий слэш не часть имени, а признак типа.
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path, std::string("folder"));
+  ZOR_EXPECT_FALSE(archive.value()->EntryAt(1).is_dir());
+}
+
+ZOR_TEST(Zip_обратные_слэши_в_имени_приводятся_к_прямым) {
+  // Формат предписывает прямой слэш, но некоторые архиваторы под Windows
+  // пишут обратный.
+  ZipBuilder builder;
+  builder.AddFile("dir\\sub\\file.txt", "x");
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path,
+                std::string("dir/sub/file.txt"));
+}
+
+ZOR_TEST(Zip_обнаруживает_несовпадение_контрольной_суммы) {
+  ZipBuilder::Options options;
+  options.name = "corrupted.txt";
+  options.content = "данные";
+  options.break_crc = true;
+
+  ZipBuilder builder;
+  builder.Add(options);
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+
+  zor::MemoryWriter out;
+  // Повреждение данных обязано обнаруживаться, иначе архиватор бесполезен.
+  ZOR_EXPECT_ERROR(archive.value()->ExtractOne(0, &out),
+                   zor::Error::kCrcMismatch);
+}
+
+ZOR_TEST(Zip_зашифрованный_элемент_даёт_понятную_ошибку) {
+  ZipBuilder::Options options;
+  options.name = "secret.txt";
+  options.content = "зашифровано";
+  options.flags = 1 << 0;   // признак шифрования
+
+  ZipBuilder builder;
+  builder.Add(options);
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+
+  ZOR_EXPECT_TRUE(archive.value()->EntryAt(0).encrypted);
+
+  zor::MemoryWriter out;
+  // Пока шифрование не реализовано, но выдавать мусор вместо данных нельзя.
+  ZOR_EXPECT_ERROR(archive.value()->ExtractOne(0, &out),
+                   zor::Error::kUnsupported);
+}
+
+ZOR_TEST(Zip_неизвестный_метод_даёт_понятную_ошибку) {
+  ZipBuilder::Options options;
+  options.name = "packed.txt";
+  options.content = "данные";
+  options.method = 12;   // BZip2, пока не поддержан
+
+  ZipBuilder builder;
+  builder.Add(options);
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+
+  // Метод должен быть назван в описании элемента, чтобы пользователь понял
+  // причину.
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).method, std::string("BZip2"));
+
+  zor::MemoryWriter out;
+  ZOR_EXPECT_ERROR(archive.value()->ExtractOne(0, &out),
+                   zor::Error::kUnsupportedMethod);
+}
+
+ZOR_TEST(Zip_с_посторонним_префиксом_читается) {
+  // Так устроены самораспаковывающиеся архивы: перед данными ZIP лежит
+  // программа, и записанные смещения отсчитываются не от начала файла.
+  ZipBuilder builder;
+  builder.AddFile("inside.txt", "содержимое");
+  builder.Finish();
+  builder.PrependPrefix(std::string(5000, 'M'));
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_EQ(archive.value()->EntryCount(), size_t{1});
+
+  CollectingSink sink;
+  ZOR_EXPECT_OK(archive.value()->Extract({}, &sink));
+  ZOR_EXPECT_EQ(sink.ContentOf("inside.txt"), std::string("содержимое"));
+  // О сдвиге стоит предупредить: он означает посторонние данные в файле.
+  ZOR_EXPECT_TRUE(archive.value()->info().warnings.size() > 0);
+}
+
+ZOR_TEST(Zip_без_записи_конца_отвергается) {
+  ZipBuilder builder;
+  builder.AddFile("file.txt", "x");
+  // Finish не вызван: оглавления и записи конца нет.
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_ERROR(archive.status(), zor::Error::kNotArchive);
+}
+
+ZOR_TEST(Zip_слишком_короткий_файл_отвергается) {
+  const uint8_t tiny[] = {0x50, 0x4B, 0x03, 0x04};
+  zor::MemoryReader source(tiny, sizeof(tiny));
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_ERROR(archive.status(), zor::Error::kNotArchive);
+}
+
+ZOR_TEST(Zip_предел_числа_элементов_срабатывает) {
+  ZipBuilder builder;
+  for (int i = 0; i < 20; ++i) {
+    builder.AddFile("file" + std::to_string(i) + ".txt", "x");
+  }
+  builder.Finish();
+
+  zor::OpenOptions options;
+  options.limits.max_entries = 5;
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, options);
+  ZOR_EXPECT_ERROR(archive.status(), zor::Error::kLimitExceeded);
+}
+
+ZOR_TEST(Zip_пустой_архив_читается) {
+  // Архив без файлов состоит из одной записи конца.
+  ZipBuilder builder;
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_EQ(archive.value()->EntryCount(), size_t{0});
+}
+
+ZOR_TEST(Zip_извлечение_одного_элемента_не_читает_остальные) {
+  ZipBuilder builder;
+  builder.AddFile("a.txt", "aaa");
+  builder.AddFile("b.txt", "bbb");
+  builder.AddFile("c.txt", "ccc");
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+
+  zor::MemoryWriter out;
+  ZOR_EXPECT_OK(archive.value()->ExtractOne(1, &out));
+  ZOR_EXPECT_EQ(std::string(out.data().begin(), out.data().end()),
+                std::string("bbb"));
+}
+
+ZOR_TEST(Zip_проверка_целостности_всего_архива) {
+  ZipBuilder builder;
+  builder.AddFile("a.txt", "данные один");
+  builder.AddFile("b.txt", "данные два");
+  builder.Finish();
+
+  const auto bytes = builder.bytes();
+  zor::MemoryReader source(bytes);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+  ZOR_EXPECT_OK(archive.value()->Test({}, nullptr));
+}
+
+ZOR_TEST(LooksLikeZip_опознаёт_формат) {
+  ZipBuilder builder;
+  builder.AddFile("file.txt", "x");
+  builder.Finish();
+  const auto bytes = builder.bytes();
+
+  ZOR_EXPECT_TRUE(zor::zip::LooksLikeZip(bytes.data(), bytes.size()));
+  ZOR_EXPECT_FALSE(zor::zip::LooksLikeZip(bytes.data(), 2));
+
+  const uint8_t noise[] = {0x7F, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00};
+  ZOR_EXPECT_FALSE(zor::zip::LooksLikeZip(noise, sizeof(noise)));
+}
