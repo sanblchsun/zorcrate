@@ -110,6 +110,10 @@ inline Status Fail(Error code, std::string message) {
 // Человекочитаемое описание кода — основа сообщений в интерфейсе.
 const char* ErrorName(Error code);
 
+// Явная отметка намеренно непроверяемого результата. Нужна, чтобы отличать
+// осознанный пропуск от забытой проверки.
+#define ZOR_UNUSED_OK(expr) ((void)(expr))
+
 // Проброс ошибки наружу без лишнего ветвления.
 #define ZOR_RETURN_IF_ERROR(expr)              \
   do {                                         \

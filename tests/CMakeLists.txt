@@ -7,6 +7,7 @@ add_executable(zor_tests
   native/test_stream.cpp
   native/test_tar.cpp
   native/test_crc32.cpp
+  native/test_inflate.cpp
 )
 
 target_link_libraries(zor_tests PRIVATE zor_core)

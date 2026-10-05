@@ -23,3 +23,5 @@ tests/data/generated/
 *.swp
 build-native/
 build-win/
+build-release/
+build-asan/

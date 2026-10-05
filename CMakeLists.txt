@@ -60,6 +60,8 @@ add_library(zor_core STATIC
   src/zor/io/stream.cpp
   src/zor/archive/path.cpp
   src/zor/codec/crc32.cpp
+  src/zor/codec/bit_reader.cpp
+  src/zor/codec/inflate.cpp
   src/zor/io/file_stream.cpp
   src/zor/archive/limits.cpp
   src/zor/archive/reader.cpp
@@ -126,6 +128,9 @@ option(ZOR_BUILD_TOOLS "Собирать средства разработки" 
 if(ZOR_BUILD_TOOLS)
   add_executable(zor_probe tools/probe.cpp)
   target_link_libraries(zor_probe PRIVATE zor_core)
+
+  add_executable(zor_inflate_tool tools/inflate_tool.cpp)
+  target_link_libraries(zor_inflate_tool PRIVATE zor_core)
 endif()
 
 # --------------------------------------------------------------------------

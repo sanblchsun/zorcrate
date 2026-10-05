@@ -3,7 +3,8 @@
 Простой, удобный и бесплатный архиватор для Windows с собственным движком
 форматов.
 
-> **Статус: в разработке.** Готово ядро библиотеки и чтение формата `tar`.
+> **Статус: в разработке.** Готово ядро библиотеки, чтение `tar` и
+> распаковка `deflate` (основа для zip, gzip и cab).
 > Остальные форматы реализуются по плану из [docs/ROADMAP.md](docs/ROADMAP.md).
 > Пригодной для повседневного использования версии ещё нет.
 
@@ -105,11 +106,26 @@ cmake --build build --config Release
 scripts/verify-against-reference.py build-native/zor_probe архив.tar
 ```
 
+Распаковка deflate сверяется с zlib на всех уровнях сжатия, стратегиях и
+оболочках — 780 случаев:
+
+```bash
+scripts/verify-inflate.py build-native/zor_inflate_tool
+```
+
 Устойчивость к повреждённым данным проверяется стресс-тестом на сборке
 с санитайзерами:
 
 ```bash
 scripts/fuzz-archive.py build-asan/zor_probe образец.tar --trials 2000
+```
+
+Скорость сравнивается с эталоном. Замеры имеют смысл только на сборке
+с оптимизациями — отладочная медленнее примерно в семь раз:
+
+```bash
+cmake -B build-release -DCMAKE_BUILD_TYPE=Release && cmake --build build-release -j
+scripts/benchmark-inflate.py build-release/zor_inflate_tool
 ```
 
 ## Лицензия
