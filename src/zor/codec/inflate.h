@@ -15,15 +15,9 @@
 
 #include "../io/stream.h"
 #include "../zor_status.h"
+#include "deflate_format.h"
 
 namespace zor {
-
-// Какая оболочка обрамляет сжатые данные.
-enum class DeflateWrapper {
-  kRaw,   // чистый deflate: zip хранит именно так
-  kZlib,  // двухбайтовый заголовок и контрольная сумма Adler-32
-  kGzip,  // заголовок с именем файла, CRC-32 и длиной в конце
-};
 
 struct InflateOptions {
   DeflateWrapper wrapper = DeflateWrapper::kRaw;

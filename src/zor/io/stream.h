@@ -60,9 +60,23 @@ class Writer {
   virtual Status Flush() { return Status::Ok(); }
 };
 
+// Запись с возможностью вернуться назад.
+//
+// Нужна при создании архивов: в локальном заголовке ZIP контрольная сумма и
+// размеры стоят перед данными, а узнать их можно только сжав данные. Либо
+// заголовок переписывается после, либо значения выносятся в описатель за
+// данными — но описатель понимают не все программы, поэтому перезапись
+// предпочтительнее.
+class SeekableWriter : public Writer {
+ public:
+  virtual Status Seek(uint64_t position) = 0;
+  virtual uint64_t Position() const = 0;
+};
+
 using ReaderPtr = std::unique_ptr<Reader>;
 using SeekableReaderPtr = std::unique_ptr<SeekableReader>;
 using WriterPtr = std::unique_ptr<Writer>;
+using SeekableWriterPtr = std::unique_ptr<SeekableWriter>;
 
 // --------------------------------------------------------------------------
 // Потоки над памятью
@@ -89,16 +103,20 @@ class MemoryReader : public SeekableReader {
   uint64_t position_ = 0;
 };
 
-// Пишет в вектор, увеличивая его по мере необходимости.
-class MemoryWriter : public Writer {
+// Пишет в вектор, увеличивая его по мере необходимости. Умеет возвращаться
+// назад, поэтому годится и для сборки архивов в памяти.
+class MemoryWriter : public SeekableWriter {
  public:
   Status Write(const void* buffer, size_t size) override;
+  Status Seek(uint64_t position) override;
+  uint64_t Position() const override { return position_; }
 
   const std::vector<uint8_t>& data() const { return data_; }
   std::vector<uint8_t> TakeData() { return std::move(data_); }
 
  private:
   std::vector<uint8_t> data_;
+  uint64_t position_ = 0;
 };
 
 // Считает байты и выбрасывает их. Нужен для проверки целостности, когда

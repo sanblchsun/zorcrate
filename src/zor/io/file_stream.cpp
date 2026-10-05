@@ -53,7 +53,7 @@ class StdioReader : public SeekableReader {
   uint64_t position_ = 0;
 };
 
-class StdioWriter : public Writer {
+class StdioWriter : public SeekableWriter {
  public:
   explicit StdioWriter(std::FILE* file) : file_(file) {}
 
@@ -67,8 +67,19 @@ class StdioWriter : public Writer {
     if (written != size) {
       return Fail(Error::kIoWrite, "запись файла: " + ErrnoText());
     }
+    position_ += size;
     return Status::Ok();
   }
+
+  Status Seek(uint64_t position) override {
+    if (ZOR_FSEEK(file_, static_cast<int64_t>(position), SEEK_SET) != 0) {
+      return Fail(Error::kIoSeek, "перемещение по файлу: " + ErrnoText());
+    }
+    position_ = position;
+    return Status::Ok();
+  }
+
+  uint64_t Position() const override { return position_; }
 
   Status Flush() override {
     if (std::fflush(file_) != 0) {
@@ -79,6 +90,7 @@ class StdioWriter : public Writer {
 
  private:
   std::FILE* file_;
+  uint64_t position_ = 0;
 };
 
 }  // namespace
@@ -110,6 +122,15 @@ Result<WriterPtr> CreateStdioFileWriter(const std::string& path) {
     return Fail(Error::kIoOpen, path + ": " + ErrnoText());
   }
   return WriterPtr(new StdioWriter(file));
+}
+
+Result<SeekableWriterPtr> CreateStdioSeekableWriter(const std::string& path) {
+  // Режим с чтением нужен, чтобы перезапись заголовка не обрезала файл.
+  std::FILE* file = std::fopen(path.c_str(), "w+b");
+  if (file == nullptr) {
+    return Fail(Error::kIoOpen, path + ": " + ErrnoText());
+  }
+  return SeekableWriterPtr(new StdioWriter(file));
 }
 
 }  // namespace zor

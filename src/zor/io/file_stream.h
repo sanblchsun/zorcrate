@@ -20,4 +20,7 @@ Result<SeekableReaderPtr> OpenStdioFileReader(const std::string& path);
 // Создаёт или перезаписывает файл.
 Result<WriterPtr> CreateStdioFileWriter(const std::string& path);
 
+// То же, но с возможностью вернуться назад: нужно при создании архивов.
+Result<SeekableWriterPtr> CreateStdioSeekableWriter(const std::string& path);
+
 }  // namespace zor

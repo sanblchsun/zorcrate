@@ -106,7 +106,20 @@ Status MemoryReader::Seek(uint64_t position) {
 Status MemoryWriter::Write(const void* buffer, size_t size) {
   if (size == 0) return Status::Ok();
   const auto* in = static_cast<const uint8_t*>(buffer);
-  data_.insert(data_.end(), in, in + size);
+
+  // Запись после возврата назад перекрывает уже записанное, а не вставляет.
+  if (position_ + size > data_.size()) {
+    data_.resize(static_cast<size_t>(position_ + size));
+  }
+  std::memcpy(data_.data() + position_, in, size);
+  position_ += size;
+  return Status::Ok();
+}
+
+Status MemoryWriter::Seek(uint64_t position) {
+  // Перемещение за конец допустимо: промежуток заполнится при записи.
+  if (position > data_.size()) data_.resize(static_cast<size_t>(position), 0);
+  position_ = position;
   return Status::Ok();
 }
 

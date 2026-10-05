@@ -63,12 +63,16 @@ add_library(zor_core STATIC
   src/zor/codec/charset.cpp
   src/zor/codec/crc32.cpp
   src/zor/codec/bit_reader.cpp
+  src/zor/codec/bit_writer.cpp
+  src/zor/codec/huffman_encoder.cpp
   src/zor/codec/inflate.cpp
+  src/zor/codec/deflate.cpp
   src/zor/io/file_stream.cpp
   src/zor/archive/limits.cpp
   src/zor/archive/reader.cpp
   src/zor/format/tar/tar_reader.cpp
   src/zor/format/zip/zip_reader.cpp
+  src/zor/format/zip/zip_writer.cpp
 )
 
 target_include_directories(zor_core PUBLIC src)
@@ -134,6 +138,16 @@ if(ZOR_BUILD_TOOLS)
 
   add_executable(zor_inflate_tool tools/inflate_tool.cpp)
   target_link_libraries(zor_inflate_tool PRIVATE zor_core)
+
+  add_executable(zor_deflate_tool tools/deflate_tool.cpp)
+  target_link_libraries(zor_deflate_tool PRIVATE zor_core)
+
+  # Обход каталогов опирается на функции POSIX, поэтому утилита собирается
+  # только там, где они есть.
+  if(NOT WIN32)
+    add_executable(zor_zip_tool tools/zip_tool.cpp)
+    target_link_libraries(zor_zip_tool PRIVATE zor_core)
+  endif()
 endif()
 
 # --------------------------------------------------------------------------
