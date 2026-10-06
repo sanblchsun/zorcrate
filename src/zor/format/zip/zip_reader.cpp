@@ -820,7 +820,7 @@ Status ZipReader::ExtractOneEntry(size_t index, Writer* out,
                   "элемент \"" + entry.path +
                       "\" хранится без сжатия, но его размеры не совпадают");
     }
-    std::vector<uint8_t> buffer(256 * 1024);
+    std::vector<uint8_t> buffer(1024 * 1024);
     uint64_t left = entry.size;
     while (left > 0) {
       const size_t chunk =

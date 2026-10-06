@@ -25,6 +25,45 @@ constexpr size_t kHashSize = size_t{1} << kHashBits;
 // Хеш считается прямо из трёх байт, без переносимого между позициями
 // состояния. Скользящий вариант быстрее, но требует обновления на каждой
 // позиции: пропуск позиций, закрытых совпадением, его бы испортил.
+// Длина совпадения двух последовательностей, не больше limit.
+//
+// Сравнение идёт машинными словами, а не байтами: поиск совпадений —
+// самая горячая часть упаковщика, и побайтовое сравнение здесь означает
+// кратное замедление всей работы.
+inline size_t MatchLength(const uint8_t* a, const uint8_t* b, size_t limit) {
+  size_t length = 0;
+
+  while (length + sizeof(uint64_t) <= limit) {
+    uint64_t left = 0;
+    uint64_t right = 0;
+    std::memcpy(&left, a + length, sizeof(left));
+    std::memcpy(&right, b + length, sizeof(right));
+
+    if (left != right) {
+      // Номер первого несовпавшего байта. Порядок байт в слове совпадает
+      // с порядком в памяти только на машинах с младшим байтом впереди,
+      // поэтому для остальных остаётся побайтовый доход.
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      const uint64_t difference = left ^ right;
+#if defined(__GNUC__) || defined(__clang__)
+      return length + static_cast<size_t>(__builtin_ctzll(difference)) / 8;
+#else
+      unsigned byte = 0;
+      while (((difference >> (byte * 8)) & 0xFF) == 0) ++byte;
+      return length + byte;
+#endif
+#else
+      while (length < limit && a[length] == b[length]) ++length;
+      return length;
+#endif
+    }
+    length += sizeof(uint64_t);
+  }
+
+  while (length < limit && a[length] == b[length]) ++length;
+  return length;
+}
+
 inline unsigned HashAt(const uint8_t* data) {
   return ((static_cast<unsigned>(data[0]) << 10) ^
           (static_cast<unsigned>(data[1]) << 5) ^
@@ -71,19 +110,24 @@ struct LevelConfig {
   uint16_t max_lazy;
   uint16_t nice_length;
   uint16_t max_chain;
+  // Быстрый режим: найденное совпадение принимается сразу, без проверки
+  // следующей позиции. Отложенный поиск улучшает сжатие на доли процента,
+  // но примерно вдвое увеличивает число обращений к цепочке — на низких
+  // уровнях это невыгодный размен.
+  bool fast;
 };
 
 constexpr LevelConfig kLevels[10] = {
-    {0, 0, 0, 0},            // 0 — без сжатия
-    {4, 4, 8, 4},            // 1 — быстро
-    {4, 5, 16, 8},
-    {4, 6, 32, 32},
-    {4, 4, 16, 16},
-    {8, 16, 32, 32},
-    {8, 16, 128, 128},       // 6 — по умолчанию
-    {8, 32, 128, 256},
-    {32, 128, 258, 1024},
-    {32, 258, 258, 4096},    // 9 — максимально плотно
+    {0, 0, 0, 0, false},        // 0 — без сжатия
+    {4, 4, 8, 4, true},         // 1 — быстро
+    {4, 5, 16, 8, true},
+    {4, 6, 32, 32, true},
+    {4, 4, 16, 16, false},
+    {8, 16, 32, 32, false},
+    {8, 16, 128, 128, false},   // 6 — по умолчанию
+    {8, 32, 128, 256, false},
+    {32, 128, 258, 1024, false},
+    {32, 258, 258, 4096, false}, // 9 — максимально плотно
 };
 
 // Код длины совпадения.
@@ -134,12 +178,14 @@ class Deflater::Impl {
   static constexpr uint32_t kNoPosition = UINT32_MAX;
 
   Status Process(bool flush_all);
+  Status ProcessFast(bool flush_all);
   Status SlideWindow();
   Status EmitBlock(bool last_block);
 
   uint32_t InsertHash(size_t position);
   size_t FindLongestMatch(size_t position, uint32_t chain_start,
-                          size_t previous_length, size_t* match_start) const;
+                          size_t minimum_length, size_t previous_length,
+                          size_t* match_start) const;
 
   void AddLiteral(uint8_t value);
   void AddMatch(unsigned length, unsigned distance);
@@ -278,23 +324,49 @@ uint32_t Deflater::Impl::InsertHash(size_t position) {
   return previous;
 }
 
+// minimum_length — длина, которую новое совпадение обязано превзойти.
+// previous_length — что нашлось на предыдущей позиции; по ней решается,
+// насколько тщательно искать здесь.
+//
+// Это разные величины, и смешивать их нельзя: от первой зависит
+// правильность отбора, от второй — время работы.
 size_t Deflater::Impl::FindLongestMatch(size_t position, uint32_t chain_start,
+                                        size_t minimum_length,
                                         size_t previous_length,
                                         size_t* match_start) const {
   const size_t available = std::min(lookahead_, kMaxMatch);
   if (available < kMinMatch) return 0;
 
   unsigned chain_left = config_.max_chain;
-  // Найдя достаточно длинное совпадение, перебираем цепочку короче:
-  // выигрыш от продолжения мал, а время растёт.
+  // Если на предыдущей позиции уже нашлось длинное совпадение, перебирать
+  // цепочку целиком незачем: выигрыш от продолжения мал, а время растёт
+  // пропорционально. Без этого сокращения упаковщик на высоких уровнях
+  // тратит почти всё время на перебор заведомо худших кандидатов.
   if (previous_length >= config_.good_length) chain_left >>= 2;
 
   const uint8_t* const scan = &window_[position];
-  size_t best_length = previous_length;
+  size_t best_length = minimum_length;
   size_t best_start = 0;
 
   // Дальше этой позиции ссылаться нельзя: предел дистанции в формате.
   const size_t limit = position > kWindowSize ? position - kWindowSize : 0;
+
+  // Отбраковка кандидатов до полного сравнения.
+  //
+  // Проверяются два места сразу: пара байт на границе лучшего найденного
+  // совпадения и пара байт в его начале. Кандидат, не прошедший обе
+  // проверки, заведомо не даст совпадения длиннее текущего, а стоят они
+  // два чтения вместо полного прохода по данным. На этой проверке
+  // отсеивается подавляющее большинство цепочки, и именно она определяет
+  // скорость упаковки в целом.
+  const auto load16 = [](const uint8_t* p) {
+    uint16_t value = 0;
+    std::memcpy(&value, p, sizeof(value));
+    return value;
+  };
+
+  uint16_t scan_start = load16(scan);
+  uint16_t scan_end = best_length >= 1 ? load16(scan + best_length - 1) : 0;
 
   uint32_t candidate = chain_start;
 
@@ -304,22 +376,23 @@ size_t Deflater::Impl::FindLongestMatch(size_t position, uint32_t chain_start,
 
     const uint8_t* const match = &window_[at];
 
-    // Быстрая отбраковка: сравниваем байт за концом лучшего совпадения.
-    // Если он не совпал, дальше сравнивать незачем.
-    if (best_length >= kMinMatch &&
-        match[best_length] != scan[best_length]) {
-      candidate = hash_prev_[at & (kWindowSize - 1)];
-      continue;
+    if (best_length >= kMinMatch) {
+      if (load16(match + best_length - 1) != scan_end ||
+          load16(match) != scan_start) {
+        candidate = hash_prev_[at & (kWindowSize - 1)];
+        continue;
+      }
     }
 
-    size_t length = 0;
-    while (length < available && match[length] == scan[length]) ++length;
+    const size_t length = MatchLength(scan, match, available);
 
     if (length > best_length) {
       best_length = length;
       best_start = at;
       if (length >= config_.nice_length) break;   // достаточно хорошо
       if (length >= available) break;             // длиннее некуда
+      // Граница сдвинулась — проверять нужно уже по ней.
+      scan_end = load16(scan + best_length - 1);
     }
 
     candidate = hash_prev_[at & (kWindowSize - 1)];
@@ -372,7 +445,61 @@ Status Deflater::Impl::SlideWindow() {
   return Status::Ok();
 }
 
+// Разбор без отложенного решения: найденное совпадение принимается сразу.
+//
+// Отличается от основного ещё одним: позиции внутри длинного совпадения
+// не заносятся в таблицу. Поиск по ним почти ничего не даёт, а вставка
+// каждой стоит обращения к памяти — на быстрых уровнях это заметная доля
+// всей работы.
+Status Deflater::Impl::ProcessFast(bool flush_all) {
+  const size_t required = flush_all ? 1 : kMinLookahead;
+
+  while (lookahead_ >= required) {
+    uint32_t chain = kNoPosition;
+    if (lookahead_ >= kMinMatch) chain = InsertHash(position_);
+
+    size_t match_length = 0;
+    size_t match_start = 0;
+    if (chain != kNoPosition && lookahead_ >= kMinMatch) {
+      match_length = FindLongestMatch(position_, chain, kMinMatch - 1, 0,
+                                      &match_start);
+    }
+
+    if (match_length >= kMinMatch) {
+      AddMatch(static_cast<unsigned>(match_length),
+               static_cast<unsigned>(position_ - match_start));
+
+      // Внутрь длинного совпадения не заглядываем: пропуск вставок здесь
+      // и даёт основной выигрыш в скорости.
+      const bool insert_covered = match_length <= config_.max_lazy;
+      lookahead_ -= match_length;
+
+      if (insert_covered) {
+        size_t left = match_length - 1;
+        while (left-- > 0) {
+          ++position_;
+          if (position_ + kMinMatch <= window_end_) InsertHash(position_);
+        }
+        ++position_;
+      } else {
+        position_ += match_length;
+      }
+    } else {
+      AddLiteral(window_[position_]);
+      ++position_;
+      --lookahead_;
+    }
+
+    if (literals_.size() >= kBlockSymbols) {
+      ZOR_RETURN_IF_ERROR(EmitBlock(false));
+    }
+  }
+  return Status::Ok();
+}
+
 Status Deflater::Impl::Process(bool flush_all) {
+  if (config_.fast) return ProcessFast(flush_all);
+
   // Пока поток не закончен, впереди нужен запас: совпадение могло бы
   // продолжиться в данных, которых ещё нет. На завершении разбираем всё.
   const size_t required = flush_all ? 1 : kMinLookahead;
@@ -392,8 +519,8 @@ Status Deflater::Impl::Process(bool flush_all) {
     if (chain != kNoPosition && previous_length < config_.max_lazy &&
         lookahead_ >= kMinMatch) {
       size_t found_start = 0;
-      const size_t found =
-          FindLongestMatch(position_, chain, kMinMatch - 1, &found_start);
+      const size_t found = FindLongestMatch(position_, chain, kMinMatch - 1,
+                                            previous_length, &found_start);
       if (found >= kMinMatch) {
         match_length_ = found;
         match_start_ = found_start;

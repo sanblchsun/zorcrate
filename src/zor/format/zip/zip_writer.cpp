@@ -13,6 +13,11 @@
 namespace zor::zip {
 namespace {
 
+// Размер порции при чтении и записи. Крупнее — меньше обращений к системе
+// на больших файлах; мельче не даёт выигрыша, а памяти занимает столько же
+// на каждый поток.
+constexpr size_t kIoBufferSize = 1024 * 1024;
+
 // Запись оглавления, собираемая по ходу добавления элементов.
 struct DirectoryEntry {
   std::string path;
@@ -359,7 +364,7 @@ Status ZipWriter::Impl::AddEntry(const EntryRequest& request, Reader* content,
       deflate_options.wrapper = DeflateWrapper::kRaw;
 
       Deflater deflater(sink, deflate_options);
-      std::vector<uint8_t> buffer(256 * 1024);
+      std::vector<uint8_t> buffer(kIoBufferSize);
 
       if (content != nullptr) {
         for (;;) {
@@ -377,7 +382,7 @@ Status ZipWriter::Impl::AddEntry(const EntryRequest& request, Reader* content,
       }
       ZOR_RETURN_IF_ERROR(deflater.Finish());
     } else {
-      std::vector<uint8_t> buffer(256 * 1024);
+      std::vector<uint8_t> buffer(kIoBufferSize);
       if (content != nullptr) {
         for (;;) {
           Result<size_t> got = content->Read(buffer.data(), buffer.size());

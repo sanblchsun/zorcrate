@@ -48,7 +48,7 @@ class BitWriter {
 
   // Порог отправки: меньше — лишние вызовы приёмника, больше — лишняя
   // память без выигрыша.
-  static constexpr size_t kFlushThreshold = 64 * 1024;
+  static constexpr size_t kFlushThreshold = 256 * 1024;
 
   Writer* output_;
   std::vector<uint8_t> buffer_;

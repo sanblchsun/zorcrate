@@ -103,7 +103,7 @@ class BitReader {
   unsigned bit_count_ = 0;
 
   // Буфер исходных байт: чтение по одному байту из Reader слишком дорого.
-  static constexpr size_t kChunkSize = 64 * 1024;
+  static constexpr size_t kChunkSize = 256 * 1024;
   uint8_t chunk_[kChunkSize] = {};
   size_t chunk_size_ = 0;
   size_t chunk_position_ = 0;

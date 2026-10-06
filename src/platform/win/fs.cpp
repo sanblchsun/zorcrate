@@ -338,9 +338,15 @@ class WinFileWriter : public SeekableWriter {
 Result<SeekableReaderPtr> OpenFileReader(const std::wstring& path) {
   const std::wstring full = ToExtendedPath(path);
   // FILE_SHARE_READ: архив можно открыть, даже если его читает кто-то ещё.
+  // FILE_FLAG_SEQUENTIAL_SCAN говорит системе, что файл читается подряд:
+  // она начинает упреждающее чтение и не держит прочитанное в кэше дольше
+  // нужного. Без этого указания диск работает заметно хуже на больших
+  // файлах — именно он становится узким местом, а не сжатие.
   HANDLE handle = CreateFileW(full.c_str(), GENERIC_READ,
                               FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr,
-                              OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                              OPEN_EXISTING,
+                              FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN,
+                              nullptr);
   if (handle == INVALID_HANDLE_VALUE) {
     return Fail(Error::kIoOpen,
                 WideToUtf8(path) + ": " + LastErrorText("открытие"));
@@ -370,9 +376,10 @@ Result<WriterPtr> CreateFileWriter(const std::wstring& path) {
 
 Result<SeekableWriterPtr> CreateSeekableFileWriter(const std::wstring& path) {
   const std::wstring full = ToExtendedPath(path);
-  HANDLE handle = CreateFileW(full.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
-                              nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
-                              nullptr);
+  // Архив пишется подряд, не считая коротких возвратов к заголовкам.
+  HANDLE handle = CreateFileW(
+      full.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+      FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
   if (handle == INVALID_HANDLE_VALUE) {
     return Fail(Error::kIoOpen,
                 WideToUtf8(path) + ": " + LastErrorText("создание"));
