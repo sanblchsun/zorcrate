@@ -6,6 +6,8 @@
 #define IDM_FILE_OPEN        101
 #define IDM_FILE_CLOSE       102
 #define IDM_FILE_EXIT        103
+#define IDM_FILE_CREATE_FOLDER 104
+#define IDM_FILE_CREATE_FILES  105
 #define IDM_ACTION_EXTRACT   201
 #define IDM_ACTION_EXTRACT_TO 202
 #define IDM_ACTION_TEST      203
@@ -17,3 +19,13 @@
 #define IDC_STATUS_BAR       1002
 #define IDC_TOOLBAR          1003
 #define IDC_PATH_BAR         1004
+
+// Диалог создания архива
+#define IDC_ARCHIVE_PATH     2001
+#define IDC_BROWSE           2002
+#define IDC_LEVEL            2003
+#define IDC_PASSWORD         2004
+#define IDC_PASSWORD_AGAIN   2005
+#define IDC_SHOW_PASSWORD    2006
+#define IDC_SOURCE_INFO      2007
+#define IDC_AES_BITS         2008

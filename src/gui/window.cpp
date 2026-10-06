@@ -9,9 +9,11 @@
 #include <map>
 #include <set>
 
+#include "create_dialog.h"
 #include "platform/win/disk_sink.h"
 #include "platform/win/fs.h"
 #include "resource.h"
+#include "zor/format/zip/zip_writer.h"
 #include "zor/archive/dos_time.h"
 #include "zor/format/tar/tar_reader.h"
 #include "zor/format/zip/zip_reader.h"
@@ -117,13 +119,16 @@ class MainWindow::Impl {
   void OnGetDisplayInfo(NMLVDISPINFOW* info);
   void OnDoubleClick();
 
-  bool OpenArchive(const std::wstring& path);
+  bool OpenArchive(const std::wstring& path, bool report_errors = true);
   void CloseArchive();
   void RebuildRows();
   void NavigateTo(const std::string& directory);
   void NavigateUp();
   void ExtractSelected(bool ask_destination);
   void TestArchive();
+  void CreateArchive(const std::vector<std::wstring>& sources);
+  void CreateFromFolder();
+  void CreateFromFiles();
   void UpdateStatus(const std::wstring& text);
   void ShowError(const std::wstring& text);
 
@@ -181,13 +186,33 @@ LRESULT MainWindow::Impl::HandleMessage(UINT message, WPARAM wparam,
       return 0;
 
     case WM_DROPFILES: {
-      // Перетаскивание архива в окно открывает его.
+      // Перетаскивание архива открывает его, перетаскивание прочих
+      // файлов предлагает сложить их в новый архив.
       auto drop = reinterpret_cast<HDROP>(wparam);
-      wchar_t path[MAX_PATH] = {};
-      if (DragQueryFileW(drop, 0, path, MAX_PATH) != 0) {
-        OpenArchive(path);
+      const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
+
+      std::vector<std::wstring> dropped;
+      for (UINT i = 0; i < count; ++i) {
+        wchar_t path[MAX_PATH] = {};
+        if (DragQueryFileW(drop, i, path, MAX_PATH) != 0) {
+          dropped.emplace_back(path);
+        }
       }
       DragFinish(drop);
+
+      if (dropped.empty()) return 0;
+
+      // Один файл, похожий на архив, открываем; всё остальное архивируем.
+      if (dropped.size() == 1) {
+        auto info = win::QueryFileInfo(dropped.front());
+        // Молча: если файл окажется не архивом, мы просто предложим
+        // положить его в новый, и сообщение об ошибке было бы лишним.
+        if (info.ok() && !info.value().is_directory &&
+            OpenArchive(dropped.front(), false)) {
+          return 0;
+        }
+      }
+      CreateArchive(dropped);
       return 0;
     }
 
@@ -270,13 +295,16 @@ void MainWindow::Impl::ShowError(const std::wstring& text) {
 // Работа с архивом
 // --------------------------------------------------------------------------
 
-bool MainWindow::Impl::OpenArchive(const std::wstring& path) {
+bool MainWindow::Impl::OpenArchive(const std::wstring& path,
+                                   bool report_errors) {
   CloseArchive();
 
   auto source = win::OpenFileReader(path);
   if (!source.ok()) {
-    ShowError(L"Не удалось открыть файл:\n" +
-              win::Utf8ToWide(source.status().message()));
+    if (report_errors) {
+      ShowError(L"Не удалось открыть файл:\n" +
+                win::Utf8ToWide(source.status().message()));
+    }
     return false;
   }
 
@@ -302,8 +330,10 @@ bool MainWindow::Impl::OpenArchive(const std::wstring& path) {
   }
 
   if (!opened.ok()) {
-    ShowError(L"Не удалось прочитать архив:\n" +
-              win::Utf8ToWide(opened.status().message()));
+    if (report_errors) {
+      ShowError(L"Не удалось прочитать архив:\n" +
+                win::Utf8ToWide(opened.status().message()));
+    }
     return false;
   }
 
@@ -549,6 +579,206 @@ void MainWindow::Impl::ExtractSelected(bool ask_destination) {
   MessageBoxW(window_, message.c_str(), kAppTitle, MB_OK | MB_ICONINFORMATION);
 }
 
+// Собирает всё, что нужно положить в архив, и создаёт его.
+void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
+  if (sources.empty()) return;
+
+  CreateArchiveRequest request;
+  if (!ShowCreateArchiveDialog(window_, instance_, sources, &request)) return;
+
+  auto output = win::CreateSeekableFileWriter(request.archive_path);
+  if (!output.ok()) {
+    ShowError(L"Не удалось создать файл архива:\n" +
+              win::Utf8ToWide(output.status().message()));
+    return;
+  }
+
+  zip::WriteOptions options;
+  options.level = request.level;
+  if (!request.password.empty()) {
+    options.password = win::WideToUtf8(request.password);
+    options.aes_strength = request.aes_bits == 128
+                               ? zip::AesStrength::kAes128
+                               : (request.aes_bits == 192
+                                      ? zip::AesStrength::kAes192
+                                      : zip::AesStrength::kAes256);
+  }
+
+  auto writer = zip::ZipWriter::Create(output.value().get(), options);
+  if (!writer.ok()) {
+    ShowError(L"Не удалось начать запись архива:\n" +
+              win::Utf8ToWide(writer.status().message()));
+    return;
+  }
+
+  // Что именно добавляем: для каталога — всё его содержимое.
+  struct Item {
+    std::wstring disk_path;
+    std::string archive_path;
+    bool is_directory = false;
+  };
+  std::vector<Item> items;
+
+  for (const std::wstring& source : sources) {
+    auto info = win::QueryFileInfo(source);
+    if (!info.ok()) continue;
+
+    const std::wstring base = win::FileName(source);
+    const std::wstring parent = win::ParentDirectory(
+        win::ToAbsolutePath(source));
+
+    // Путь внутри архива отсчитывается от родительского каталога, чтобы
+    // при распаковке получилось то же дерево.
+    const auto relative_of = [&parent](const std::wstring& full) {
+      std::wstring relative = full;
+      if (relative.size() > parent.size() &&
+          relative.compare(0, parent.size(), parent) == 0) {
+        relative = relative.substr(parent.size());
+      }
+      while (!relative.empty() &&
+             (relative.front() == L'\\' || relative.front() == L'/')) {
+        relative.erase(0, 1);
+      }
+      std::replace(relative.begin(), relative.end(), L'\\', L'/');
+      return win::WideToUtf8(relative);
+    };
+
+    if (!info.value().is_directory) {
+      items.push_back({source, win::WideToUtf8(base), false});
+      continue;
+    }
+
+    items.push_back({source, win::WideToUtf8(base), true});
+    auto tree = win::ListDirectoryRecursive(source);
+    if (!tree.ok()) continue;
+    for (const win::FileInfo& entry : tree.value()) {
+      items.push_back({entry.full_path,
+                       relative_of(win::ToAbsolutePath(entry.full_path)),
+                       entry.is_directory});
+    }
+  }
+
+  // Пока идёт запись, курсор показывает занятость: для больших наборов
+  // это единственный признак, что программа работает.
+  HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+
+  size_t added = 0;
+  uint64_t total_bytes = 0;
+  std::wstring failure;
+
+  for (const Item& item : items) {
+    zip::EntryRequest entry;
+    entry.path = item.archive_path;
+
+    auto info = win::QueryFileInfo(item.disk_path);
+    if (info.ok()) {
+      if (info.value().has_modified) entry.modified = info.value().modified;
+      entry.windows_attributes = info.value().attributes;
+    }
+
+    Status status = Status::Ok();
+    if (item.is_directory) {
+      entry.kind = EntryKind::kDirectory;
+      status = writer.value()->AddDirectory(entry);
+    } else {
+      auto content = win::OpenFileReader(item.disk_path);
+      if (!content.ok()) continue;   // файл мог исчезнуть или быть занят
+      total_bytes += info.ok() ? info.value().size : 0;
+      status = writer.value()->AddFile(entry, content.value().get());
+    }
+
+    if (!status.ok()) {
+      failure = win::Utf8ToWide(status.message());
+      break;
+    }
+    ++added;
+  }
+
+  if (failure.empty()) {
+    const Status status = writer.value()->Finish();
+    if (!status.ok()) failure = win::Utf8ToWide(status.message());
+  }
+
+  SetCursor(previous);
+
+  if (!failure.empty()) {
+    ShowError(L"Не удалось создать архив:\n" + failure);
+    return;
+  }
+
+  // Порядок важен: писатель держит указатель на поток, поэтому сначала
+  // освобождается он, и только потом закрывается файл.
+  writer.value().reset();
+  output.value().reset();
+
+  auto archive_info = win::QueryFileInfo(request.archive_path);
+  std::wstring message = L"Архив создан.\n\nЭлементов: " +
+                         std::to_wstring(added);
+  if (archive_info.ok()) {
+    message += L"\nРазмер: " + FormatSize(archive_info.value().size);
+    if (total_bytes != 0 && archive_info.value().size < total_bytes) {
+      const unsigned percent = static_cast<unsigned>(
+          archive_info.value().size * 100 / total_bytes);
+      message += L" (" + std::to_wstring(percent) + L"% от исходных " +
+                 FormatSize(total_bytes) + L")";
+    }
+  }
+  if (!request.password.empty()) {
+    message += L"\nЗашифрован AES-" + std::to_wstring(request.aes_bits);
+  }
+  message += L"\n\n" + request.archive_path;
+
+  if (MessageBoxW(window_, (message + L"\n\nОткрыть его?").c_str(), kAppTitle,
+                  MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+    OpenArchive(request.archive_path);
+  }
+}
+
+void MainWindow::Impl::CreateFromFolder() {
+  std::wstring folder;
+  if (!AskForDirectory(window_, L"Какую папку поместить в архив", &folder)) {
+    return;
+  }
+  CreateArchive({folder});
+}
+
+void MainWindow::Impl::CreateFromFiles() {
+  // Выбор нескольких файлов: система возвращает каталог и имена через
+  // нулевые байты, поэтому буфер нужен с запасом.
+  std::vector<wchar_t> buffer(64 * 1024, L'\0');
+
+  OPENFILENAMEW dialog = {};
+  dialog.lStructSize = sizeof(dialog);
+  dialog.hwndOwner = window_;
+  dialog.lpstrFilter = L"Все файлы\0*.*\0";
+  dialog.lpstrFile = buffer.data();
+  dialog.nMaxFile = static_cast<DWORD>(buffer.size());
+  dialog.lpstrTitle = L"Какие файлы поместить в архив";
+  dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
+                 OFN_ALLOWMULTISELECT | OFN_EXPLORER;
+
+  if (!GetOpenFileNameW(&dialog)) return;
+
+  std::vector<std::wstring> sources;
+
+  // При выборе одного файла возвращается целый путь, при выборе нескольких —
+  // каталог, затем имена, разделённые нулями.
+  const std::wstring first = buffer.data();
+  const wchar_t* next = buffer.data() + first.size() + 1;
+
+  if (*next == L'\0') {
+    sources.push_back(first);
+  } else {
+    while (*next != L'\0') {
+      const std::wstring name = next;
+      sources.push_back(win::JoinPath(first, name));
+      next += name.size() + 1;
+    }
+  }
+
+  CreateArchive(sources);
+}
+
 void MainWindow::Impl::TestArchive() {
   if (archive_ == nullptr) return;
 
@@ -580,6 +810,14 @@ void MainWindow::Impl::OnCommand(int id) {
       if (GetOpenFileNameW(&dialog)) OpenArchive(path);
       break;
     }
+
+    case IDM_FILE_CREATE_FOLDER:
+      CreateFromFolder();
+      break;
+
+    case IDM_FILE_CREATE_FILES:
+      CreateFromFiles();
+      break;
 
     case IDM_FILE_CLOSE:
       CloseArchive();
@@ -647,8 +885,14 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
   HMENU menu = CreateMenu();
 
   HMENU file_menu = CreatePopupMenu();
-  AppendMenuW(file_menu, MF_STRING, IDM_FILE_OPEN, L"&Открыть...\tCtrl+O");
-  AppendMenuW(file_menu, MF_STRING, IDM_FILE_CLOSE, L"&Закрыть");
+  AppendMenuW(file_menu, MF_STRING, IDM_FILE_OPEN, L"&Открыть архив...\tCtrl+O");
+  AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(file_menu, MF_STRING, IDM_FILE_CREATE_FILES,
+              L"Создать архив из &файлов...");
+  AppendMenuW(file_menu, MF_STRING, IDM_FILE_CREATE_FOLDER,
+              L"Создать архив из &папки...");
+  AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(file_menu, MF_STRING, IDM_FILE_CLOSE, L"&Закрыть архив");
   AppendMenuW(file_menu, MF_SEPARATOR, 0, nullptr);
   AppendMenuW(file_menu, MF_STRING, IDM_FILE_EXIT, L"В&ыход");
   AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(file_menu),
@@ -684,7 +928,17 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
   ShowWindow(window_, show_command);
   UpdateWindow(window_);
 
-  if (!archive_path.empty()) OpenArchive(archive_path);
+  if (!archive_path.empty()) {
+    // Переданный путь может быть и архивом, и тем, что нужно в архив
+    // положить: так программа работает при перетаскивании на ярлык и из
+    // контекстного меню проводника.
+    auto info = win::QueryFileInfo(archive_path);
+    const bool is_directory = info.ok() && info.value().is_directory;
+
+    if (is_directory || !OpenArchive(archive_path, false)) {
+      CreateArchive({archive_path});
+    }
+  }
   return true;
 }
 
