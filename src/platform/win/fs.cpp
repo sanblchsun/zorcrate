@@ -286,7 +286,7 @@ class WinFileReader : public SeekableReader {
   uint64_t position_ = 0;
 };
 
-class WinFileWriter : public Writer {
+class WinFileWriter : public SeekableWriter {
  public:
   explicit WinFileWriter(HANDLE handle) : handle_(handle) {}
 
@@ -305,8 +305,22 @@ class WinFileWriter : public Writer {
       }
       done += written;
     }
+    position_ += size;
     return Status::Ok();
   }
+
+  Status Seek(uint64_t position) override {
+    LARGE_INTEGER target;
+    target.QuadPart = static_cast<LONGLONG>(position);
+    LARGE_INTEGER result;
+    if (!SetFilePointerEx(handle_.get(), target, &result, FILE_BEGIN)) {
+      return Fail(Error::kIoSeek, LastErrorText("перемещение по файлу"));
+    }
+    position_ = static_cast<uint64_t>(result.QuadPart);
+    return Status::Ok();
+  }
+
+  uint64_t Position() const override { return position_; }
 
   Status Flush() override {
     // Принудительный сброс на диск здесь не делается намеренно: он замедляет
@@ -316,6 +330,7 @@ class WinFileWriter : public Writer {
 
  private:
   FileHandle handle_;
+  uint64_t position_ = 0;
 };
 
 }  // namespace
@@ -351,6 +366,142 @@ Result<WriterPtr> CreateFileWriter(const std::wstring& path) {
                 WideToUtf8(path) + ": " + LastErrorText("создание"));
   }
   return WriterPtr(new WinFileWriter(handle));
+}
+
+Result<SeekableWriterPtr> CreateSeekableFileWriter(const std::wstring& path) {
+  const std::wstring full = ToExtendedPath(path);
+  HANDLE handle = CreateFileW(full.c_str(), GENERIC_READ | GENERIC_WRITE, 0,
+                              nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                              nullptr);
+  if (handle == INVALID_HANDLE_VALUE) {
+    return Fail(Error::kIoOpen,
+                WideToUtf8(path) + ": " + LastErrorText("создание"));
+  }
+  return SeekableWriterPtr(new WinFileWriter(handle));
+}
+
+// --------------------------------------------------------------------------
+// Сведения о файлах и обход каталогов
+// --------------------------------------------------------------------------
+
+namespace {
+
+Timestamp FromFileTime(const FILETIME& time) {
+  // Разница между эпохами 1601 и 1970 годов в сотнях наносекунд.
+  constexpr uint64_t kEpochDifference = 116444736000000000ull;
+
+  const uint64_t ticks = (static_cast<uint64_t>(time.dwHighDateTime) << 32) |
+                         time.dwLowDateTime;
+
+  Timestamp stamp;
+  stamp.precision = Timestamp::Precision::kNanosecond;
+  if (ticks >= kEpochDifference) {
+    const uint64_t since = ticks - kEpochDifference;
+    stamp.unix_seconds = static_cast<int64_t>(since / 10000000ull);
+    stamp.nanoseconds = static_cast<uint32_t>((since % 10000000ull) * 100ull);
+  } else {
+    const uint64_t before = kEpochDifference - ticks;
+    stamp.unix_seconds = -static_cast<int64_t>((before + 9999999ull) /
+                                               10000000ull);
+  }
+  return stamp;
+}
+
+FileInfo FromFindData(const std::wstring& directory,
+                      const WIN32_FIND_DATAW& data) {
+  FileInfo info;
+  info.name = data.cFileName;
+  info.full_path = JoinPath(directory, info.name);
+  info.attributes = data.dwFileAttributes;
+  info.is_directory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+  info.is_reparse_point =
+      (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+  info.size = (static_cast<uint64_t>(data.nFileSizeHigh) << 32) |
+              data.nFileSizeLow;
+  info.modified = FromFileTime(data.ftLastWriteTime);
+  info.has_modified = true;
+  return info;
+}
+
+}  // namespace
+
+Result<FileInfo> QueryFileInfo(const std::wstring& path) {
+  WIN32_FILE_ATTRIBUTE_DATA data = {};
+  if (!GetFileAttributesExW(ToExtendedPath(path).c_str(),
+                            GetFileExInfoStandard, &data)) {
+    return Fail(Error::kIoOpen,
+                WideToUtf8(path) + ": " + LastErrorText("чтение сведений"));
+  }
+
+  FileInfo info;
+  info.full_path = path;
+  info.name = FileName(path);
+  info.attributes = data.dwFileAttributes;
+  info.is_directory = (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+  info.is_reparse_point =
+      (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+  info.size = (static_cast<uint64_t>(data.nFileSizeHigh) << 32) |
+              data.nFileSizeLow;
+  info.modified = FromFileTime(data.ftLastWriteTime);
+  info.has_modified = true;
+  return info;
+}
+
+Result<std::vector<FileInfo>> ListDirectory(const std::wstring& path) {
+  std::vector<FileInfo> result;
+
+  const std::wstring pattern = JoinPath(ToExtendedPath(path), L"*");
+  WIN32_FIND_DATAW data = {};
+  HANDLE handle = FindFirstFileW(pattern.c_str(), &data);
+  if (handle == INVALID_HANDLE_VALUE) {
+    const DWORD error = GetLastError();
+    // Пустой каталог — не ошибка.
+    if (error == ERROR_FILE_NOT_FOUND) return result;
+    return Fail(Error::kIoOpen,
+                WideToUtf8(path) + ": " + LastErrorText("обход каталога"));
+  }
+
+  do {
+    const std::wstring name = data.cFileName;
+    if (name == L"." || name == L"..") continue;
+    result.push_back(FromFindData(path, data));
+  } while (FindNextFileW(handle, &data));
+
+  FindClose(handle);
+
+  // Устойчивый порядок: сначала по имени, без учёта регистра.
+  std::sort(result.begin(), result.end(),
+            [](const FileInfo& left, const FileInfo& right) {
+              return CompareStringOrdinal(left.name.c_str(), -1,
+                                          right.name.c_str(), -1, TRUE) ==
+                     CSTR_LESS_THAN;
+            });
+  return result;
+}
+
+Result<std::vector<FileInfo>> ListDirectoryRecursive(
+    const std::wstring& path) {
+  std::vector<FileInfo> result;
+
+  // Обход явным списком, а не рекурсией: глубокое дерево иначе исчерпало бы
+  // стек, а предел вложенности в файловой системе велик.
+  std::vector<std::wstring> pending;
+  pending.push_back(path);
+
+  while (!pending.empty()) {
+    const std::wstring current = pending.back();
+    pending.pop_back();
+
+    Result<std::vector<FileInfo>> level = ListDirectory(current);
+    if (!level.ok()) return level.status();
+
+    for (FileInfo& info : level.value()) {
+      const bool descend = info.is_directory && !info.is_reparse_point;
+      if (descend) pending.push_back(info.full_path);
+      result.push_back(std::move(info));
+    }
+  }
+  return result;
 }
 
 }  // namespace zor::win

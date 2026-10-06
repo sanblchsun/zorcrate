@@ -1,186 +1,723 @@
 // main.cpp — консольный интерфейс Zor.
 //
-// На этом этапе реализованы команды диагностики движка. Работа с архивами
-// (list / extract / add / test) добавляется следующими шагами поверх ядра.
+//   zor l <архив>                  показать содержимое
+//   zor x <архив> [-o каталог]     распаковать
+//   zor t <архив>                  проверить целостность
+//   zor a <архив> <путь...>        создать архив
+//   zor i <архив>                  сведения об архиве
 
 #include <windows.h>
 
+#include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
-#include "core/zor_console.h"
-#include "core/zor_library.h"
+#include "platform/win/console.h"
+#include "platform/win/disk_sink.h"
+#include "platform/win/fs.h"
+#include "zor/archive/dos_time.h"
+#include "zor/archive/reader.h"
+#include "zor/format/tar/tar_reader.h"
+#include "zor/format/zip/zip_reader.h"
+#include "zor/format/zip/zip_writer.h"
 
 namespace {
 
-constexpr wchar_t kVersion[] = L"0.1.0";
+constexpr wchar_t kVersion[] = L"0.2.0";
+
+// --------------------------------------------------------------------------
+// Разбор командной строки
+// --------------------------------------------------------------------------
+
+struct Options {
+  std::wstring command;
+  std::wstring archive;
+  std::vector<std::wstring> inputs;
+
+  std::wstring output_directory;
+  int level = 6;
+  zor::Charset charset = zor::Charset::kCp437;
+  zor::win::OverwritePolicy overwrite = zor::win::OverwritePolicy::kAsk;
+  bool flatten = false;
+  bool tolerate_errors = false;
+  bool quiet = false;
+};
+
+// --------------------------------------------------------------------------
+// Форматирование для вывода
+// --------------------------------------------------------------------------
+
+std::wstring FormatSize(uint64_t bytes) {
+  // Размеры показываются в единицах, привычных человеку: в списке файлов
+  // важнее сопоставимость, чем точное число байт.
+  if (bytes < 1024) return std::to_wstring(bytes) + L" Б";
+
+  const wchar_t* const units[] = {L"КБ", L"МБ", L"ГБ", L"ТБ", L"ПБ"};
+  double value = static_cast<double>(bytes) / 1024.0;
+  size_t unit = 0;
+  while (value >= 1024.0 && unit + 1 < sizeof(units) / sizeof(units[0])) {
+    value /= 1024.0;
+    ++unit;
+  }
+
+  // Одна цифра после запятой для малых значений, иначе целое.
+  wchar_t buffer[32];
+  if (value < 10.0) {
+    swprintf(buffer, 32, L"%.1f %ls", value, units[unit]);
+  } else {
+    swprintf(buffer, 32, L"%.0f %ls", value, units[unit]);
+  }
+  return buffer;
+}
+
+std::wstring FormatTimestamp(const zor::Timestamp& stamp) {
+  // Время переводится в разобранный вид тем же способом, что и при чтении
+  // архива, чтобы показанное значение совпадало с записанным.
+  uint16_t dos_date = 0;
+  uint16_t dos_time = 0;
+  zor::TimestampToDosTime(stamp, &dos_date, &dos_time);
+
+  const unsigned day = dos_date & 0x1F;
+  const unsigned month = (dos_date >> 5) & 0x0F;
+  const unsigned year = 1980 + ((dos_date >> 9) & 0x7F);
+  const unsigned second = (dos_time & 0x1F) * 2;
+  const unsigned minute = (dos_time >> 5) & 0x3F;
+  const unsigned hour = (dos_time >> 11) & 0x1F;
+
+  wchar_t buffer[32];
+  swprintf(buffer, 32, L"%04u-%02u-%02u %02u:%02u:%02u", year, month, day,
+           hour, minute, second);
+  return buffer;
+}
+
+std::wstring Pad(const std::wstring& text, size_t width, bool right = false) {
+  if (text.size() >= width) return text;
+  const std::wstring filler(width - text.size(), L' ');
+  return right ? filler + text : text + filler;
+}
+
+// --------------------------------------------------------------------------
+// Открытие архива
+// --------------------------------------------------------------------------
+
+// Определяет формат по началу данных и открывает архив.
+//
+// Опознание по расширению ненадёжно: архив могли переименовать, а у
+// самораспаковывающегося в начале лежит программа. Поэтому смотрим на
+// содержимое, а ZIP пробуем и последним — его признак находится в конце
+// файла.
+zor::Result<zor::ArchiveReaderPtr> OpenArchive(zor::SeekableReader* source,
+                                              const Options& options) {
+  zor::OpenOptions common;
+  common.tolerate_errors = options.tolerate_errors;
+
+  zor::zip::ZipOpenOptions zip_options;
+  zip_options.common = common;
+  zip_options.fallback_charset = options.charset;
+
+  uint8_t probe[1024] = {};
+  size_t probe_size = 0;
+  {
+    auto got = source->Read(probe, sizeof(probe));
+    if (got.ok()) probe_size = got.value();
+    ZOR_UNUSED_OK(source->Seek(0));
+  }
+
+  if (zor::zip::LooksLikeZip(probe, probe_size)) {
+    return zor::zip::Open(source, zip_options);
+  }
+  if (zor::tar::LooksLikeTar(probe, probe_size)) {
+    return zor::tar::Open(source, common);
+  }
+  return zor::zip::Open(source, zip_options);
+}
+
+// --------------------------------------------------------------------------
+// Команды
+// --------------------------------------------------------------------------
 
 void PrintUsage() {
   auto& out = zor::Console::Out();
   out.Line(L"Zor " + std::wstring(kVersion) + L" — архиватор для Windows");
   out.Line();
-  out.Line(L"Использование:");
-  out.Line(L"  zor <команда> [параметры]");
+  out.Line(L"  zor l <архив>                  показать содержимое");
+  out.Line(L"  zor x <архив> [-o каталог]     распаковать");
+  out.Line(L"  zor t <архив>                  проверить целостность");
+  out.Line(L"  zor a <архив> <путь...>        создать архив");
+  out.Line(L"  zor i <архив>                  сведения об архиве");
   out.Line();
-  out.Line(L"Команды:");
-  out.Line(L"  formats            список поддерживаемых форматов");
-  out.Line(L"  engine             сведения о подключённом движке");
-  out.Line(L"  version            версия Zor");
-  out.Line(L"  help               эта справка");
+  out.Line(L"Параметры:");
+  out.Line(L"  -o <каталог>      куда распаковывать (по умолчанию текущий)");
+  out.Line(L"  -l <0-9>          уровень сжатия, 0 — без сжатия");
+  out.Line(L"  --charset <имя>   кодировка имён в старых архивах:");
+  out.Line(L"                    cp437 (по умолчанию), cp866, cp1251,");
+  out.Line(L"                    cp850, cp852, utf8");
+  out.Line(L"  --overwrite       перезаписывать существующие файлы");
+  out.Line(L"  --skip            пропускать существующие файлы");
+  out.Line(L"  --rename          распаковывать под новым именем");
+  out.Line(L"  --flatten         без подкаталогов");
+  out.Line(L"  --tolerate        читать повреждённый архив, насколько можно");
+  out.Line(L"  -q                меньше сообщений");
   out.Line();
-  out.Line(L"Общие параметры:");
-  out.Line(L"  --engine <путь>    использовать указанный 7z.dll");
-  out.Line();
-  out.Line(L"Параметры команды formats:");
-  out.Line(L"  --signatures       показать сигнатуры форматов");
-  out.Line(L"  --writable         только форматы, доступные для записи");
+  out.Line(L"Поддерживаются zip (чтение и запись) и tar (чтение).");
 }
 
-std::wstring FormatHex(const std::vector<uint8_t>& data) {
-  static const wchar_t kDigits[] = L"0123456789ABCDEF";
-  std::wstring out;
-  out.reserve(data.size() * 3);
-  for (size_t i = 0; i < data.size(); ++i) {
-    if (i != 0) out += L' ';
-    out += kDigits[data[i] >> 4];
-    out += kDigits[data[i] & 0x0F];
-  }
-  return out;
-}
-
-// Печатаемое представление сигнатуры: по нему сразу видно "PK", "7z", "MSCF".
-std::wstring FormatAscii(const std::vector<uint8_t>& data) {
-  std::wstring out;
-  for (const uint8_t byte : data) {
-    out += (byte >= 0x20 && byte < 0x7F) ? static_cast<wchar_t>(byte) : L'.';
-  }
-  return out;
-}
-
-std::wstring PadRight(const std::wstring& text, size_t width) {
-  if (text.size() >= width) return text;
-  return text + std::wstring(width - text.size(), L' ');
-}
-
-std::wstring DescribeSource(zor::DllSource source) {
-  switch (source) {
-    case zor::DllSource::kExplicitPath: return L"указан параметром --engine";
-    case zor::DllSource::kNextToExe:    return L"рядом с zor.exe";
-    case zor::DllSource::kRegistry:     return L"установленный 7-Zip (реестр)";
-    case zor::DllSource::kProgramFiles: return L"установленный 7-Zip (Program Files)";
-    case zor::DllSource::kNotLoaded:    return L"не загружен";
-  }
-  return L"неизвестно";
-}
-
-int CommandEngine(const zor::Library& lib) {
+int CommandList(zor::ArchiveReader* archive, const Options& options) {
   auto& out = zor::Console::Out();
-  out.Line(L"Движок:   " + lib.dll_path());
-  out.Line(L"Версия:   " +
-           (lib.version().empty() ? L"неизвестна" : lib.version()));
-  out.Line(L"Источник: " + DescribeSource(lib.source()));
 
-  size_t writable = 0;
-  for (const auto& format : lib.formats()) {
-    if (format.can_update) ++writable;
+  out.Line(Pad(L"РАЗМЕР", 10, true) + L"  " + Pad(L"СЖАТО", 10, true) +
+           L"  " + Pad(L"ИЗМЕНЁН", 19) + L"  " + Pad(L"МЕТОД", 10) + L"ИМЯ");
+  out.Line(std::wstring(78, L'-'));
+
+  uint64_t total_size = 0;
+  uint64_t total_packed = 0;
+  size_t directories = 0;
+
+  for (size_t i = 0; i < archive->EntryCount(); ++i) {
+    const zor::Entry& entry = archive->EntryAt(i);
+    total_size += entry.size;
+    total_packed += entry.packed_size;
+    if (entry.is_dir()) ++directories;
+
+    const std::wstring name = zor::win::Utf8ToWide(entry.path);
+    const std::wstring size =
+        entry.is_dir() ? L"<кат>" : FormatSize(entry.size);
+    const std::wstring packed =
+        entry.is_dir() ? L"" : FormatSize(entry.packed_size);
+    const std::wstring when =
+        entry.modified ? FormatTimestamp(*entry.modified) : L"—";
+    const std::wstring method = zor::win::Utf8ToWide(entry.method);
+
+    std::wstring line = Pad(size, 10, true) + L"  " + Pad(packed, 10, true) +
+                        L"  " + Pad(when, 19) + L"  " + Pad(method, 10) + name;
+    if (entry.encrypted) line += L"  [зашифрован]";
+    if (entry.kind == zor::EntryKind::kSymlink) {
+      // Цель ссылки в zip лежит в содержимом элемента, поэтому читается
+      // отдельно и только когда её показывают.
+      const std::string target = archive->ReadLinkTarget(i).value_or("");
+      line += target.empty() ? L"  -> (ссылка)"
+                             : L"  -> " + zor::win::Utf8ToWide(target);
+    }
+    out.Line(line);
   }
-  out.Line(L"Форматов: " + std::to_wstring(lib.formats().size()) +
-           L" (из них для записи: " + std::to_wstring(writable) + L")");
+
+  out.Line(std::wstring(78, L'-'));
+
+  const size_t files = archive->EntryCount() - directories;
+  std::wstring summary = L"файлов: " + std::to_wstring(files);
+  if (directories != 0) {
+    summary += L", каталогов: " + std::to_wstring(directories);
+  }
+  summary += L", размер: " + FormatSize(total_size);
+  if (total_packed != 0 && total_packed < total_size) {
+    const unsigned percent = static_cast<unsigned>(
+        100 - (total_packed * 100 / (total_size != 0 ? total_size : 1)));
+    summary += L", сжато до " + FormatSize(total_packed) + L" (" +
+               std::to_wstring(percent) + L"%)";
+  }
+  out.Line(summary);
+
+  if (!options.quiet) {
+    for (const std::string& warning : archive->info().warnings) {
+      zor::Console::Err().Line(L"предупреждение: " +
+                               zor::win::Utf8ToWide(warning));
+    }
+  }
   return 0;
 }
 
-int CommandFormats(const zor::Library& lib, bool show_signatures,
-                   bool writable_only) {
+int CommandInfo(zor::ArchiveReader* archive) {
+  auto& out = zor::Console::Out();
+  const zor::ArchiveInfo& info = archive->info();
+
+  out.Line(L"Формат:     " + zor::win::Utf8ToWide(info.format_name));
+  out.Line(L"Элементов:  " + std::to_wstring(archive->EntryCount()));
+
+  uint64_t size = 0;
+  uint64_t packed = 0;
+  size_t encrypted = 0;
+  for (size_t i = 0; i < archive->EntryCount(); ++i) {
+    const zor::Entry& entry = archive->EntryAt(i);
+    size += entry.size;
+    packed += entry.packed_size;
+    if (entry.encrypted) ++encrypted;
+  }
+
+  out.Line(L"Размер:     " + FormatSize(size));
+  out.Line(L"В архиве:   " + FormatSize(packed));
+  if (info.solid) out.Line(L"Непрерывный блок: да");
+  if (encrypted != 0) {
+    out.Line(L"Зашифровано элементов: " + std::to_wstring(encrypted));
+  }
+  if (!info.comment.empty()) {
+    out.Line(L"Комментарий: " + zor::win::Utf8ToWide(info.comment));
+  }
+  for (const std::string& warning : info.warnings) {
+    out.Line(L"Предупреждение: " + zor::win::Utf8ToWide(warning));
+  }
+  return 0;
+}
+
+// Показывает ход выполнения одной строкой, перезаписывая её.
+class ProgressPrinter {
+ public:
+  explicit ProgressPrinter(bool wanted)
+      // Перерисовка строки работает только в консоли. При выводе в файл или
+      // конвейер возврат каретки ничего не затирает, и вместо одной строки
+      // получилась бы вереница промежуточных значений.
+      : enabled_(wanted && zor::Console::Out().IsConsole()) {}
+
+  void Update(uint64_t done, uint64_t total) {
+    if (!enabled_ || total == 0) return;
+
+    const unsigned percent =
+        static_cast<unsigned>(std::min<uint64_t>(done * 100 / total, 100));
+    // Перерисовываем только при изменении процента: иначе вывод тормозит
+    // саму операцию.
+    if (percent == last_percent_) return;
+    last_percent_ = percent;
+
+    zor::Console::Out().Write(L"\r" + std::to_wstring(percent) + L"%  " +
+                              FormatSize(done) + L" из " + FormatSize(total) +
+                              L"    ");
+  }
+
+  void Clear() {
+    if (enabled_) zor::Console::Out().Write(L"\r" + std::wstring(50, L' ') +
+                                            L"\r");
+  }
+
+ private:
+  bool enabled_;
+  unsigned last_percent_ = 101;
+};
+
+int CommandTest(zor::ArchiveReader* archive, const Options& options) {
   auto& out = zor::Console::Out();
 
-  out.Line(PadRight(L"ФОРМАТ", 16) + PadRight(L"РЕЖИМ", 8) + L"РАСШИРЕНИЯ");
-  out.Line(std::wstring(72, L'-'));
+  // Проверка целостности: данные распаковываются и сверяются с контрольными
+  // суммами, но никуда не записываются.
+  class TestSink : public zor::ExtractSink {
+   public:
+    TestSink(bool show_progress, bool quiet)
+        : progress_(show_progress), quiet_(quiet) {}
 
-  size_t shown = 0;
-  for (const auto& format : lib.formats()) {
-    if (writable_only && !format.can_update) continue;
-    ++shown;
+    zor::Result<zor::Writer*> BeginEntry(size_t,
+                                         const zor::Entry&) override {
+      return nullptr;   // поток подставит проверяющая обёртка
+    }
 
-    // Для пользователя важно именно это различие: RAR, ISO и CAB читаются,
-    // но не создаются — у RAR это ещё и требование лицензии.
-    const std::wstring mode = format.can_update ? L"чт/зап" : L"чтение";
-
-    out.Line(PadRight(format.name, 16) + PadRight(mode, 8) +
-             format.ExtensionList());
-
-    if (show_signatures && !format.signatures.empty()) {
-      for (const auto& sig : format.signatures) {
-        out.Line(L"                        " + PadRight(FormatHex(sig), 36) +
-                 L"\"" + FormatAscii(sig) + L"\"" +
-                 (format.signature_offset != 0
-                      ? L"  @" + std::to_wstring(format.signature_offset)
-                      : L""));
+    zor::Status EndEntry(size_t, const zor::Entry& entry,
+                         const zor::Status& result) override {
+      if (!result.ok()) {
+        ++failed_;
+        progress_.Clear();
+        zor::Console::Err().Line(
+            L"ОШИБКА  " + zor::win::Utf8ToWide(entry.path) + L": " +
+            zor::win::Utf8ToWide(result.message()));
+      } else if (entry.has_content()) {
+        ++passed_;
+        if (!quiet_) {
+          progress_.Clear();
+          zor::Console::Out().Line(L"ок      " +
+                                   zor::win::Utf8ToWide(entry.path));
+        }
       }
+      return zor::Status::Ok();
+    }
+
+    bool ReportProgress(uint64_t done, uint64_t total) override {
+      progress_.Update(done, total);
+      return true;
+    }
+
+    size_t passed() const { return passed_; }
+    size_t failed() const { return failed_; }
+    ProgressPrinter& progress() { return progress_; }
+
+   private:
+    ProgressPrinter progress_;
+    bool quiet_;
+    size_t passed_ = 0;
+    size_t failed_ = 0;
+  };
+
+  TestSink sink(!options.quiet, options.quiet);
+  const zor::Status status = archive->Test({}, &sink);
+  sink.progress().Clear();
+
+  if (!status.ok() && sink.failed() == 0) {
+    zor::Console::Err().Line(L"ошибка: " +
+                             zor::win::Utf8ToWide(status.message()));
+    return 1;
+  }
+
+  if (sink.failed() == 0) {
+    out.Line(L"Проверено элементов: " + std::to_wstring(sink.passed()) +
+             L". Повреждений не найдено.");
+    return 0;
+  }
+
+  out.Line(L"Проверено: " + std::to_wstring(sink.passed()) +
+           L", повреждено: " + std::to_wstring(sink.failed()) + L".");
+  return 1;
+}
+
+int CommandExtract(zor::ArchiveReader* archive, const Options& options) {
+  auto& out = zor::Console::Out();
+
+  zor::win::ExtractToDiskOptions sink_options;
+  sink_options.target_directory =
+      options.output_directory.empty() ? L"." : options.output_directory;
+  sink_options.overwrite = options.overwrite;
+  sink_options.flatten = options.flatten;
+
+  if (!zor::win::CreateDirectories(sink_options.target_directory)) {
+    zor::Console::Err().Line(L"ошибка: не удалось создать каталог " +
+                             sink_options.target_directory);
+    return 1;
+  }
+
+  // Без ответа на вопрос о перезаписи молча портить файлы нельзя, поэтому
+  // при неуказанном поведении существующие файлы пропускаются.
+  if (sink_options.overwrite == zor::win::OverwritePolicy::kAsk) {
+    sink_options.overwrite = zor::win::OverwritePolicy::kSkip;
+  }
+
+  zor::win::DiskSink sink(sink_options);
+  ProgressPrinter progress(!options.quiet);
+
+  // Приёмник сообщает ход выполнения через обработчик, чтобы он не зависел
+  // от способа вывода.
+  struct Context {
+    ProgressPrinter* printer;
+  } context{&progress};
+
+  sink.SetProgressReporter(
+      [](void* raw, const zor::Entry&, uint64_t done, uint64_t total) {
+        static_cast<Context*>(raw)->printer->Update(done, total);
+        return true;
+      },
+      &context);
+
+  const zor::Status status = archive->Extract({}, &sink);
+  progress.Clear();
+
+  const zor::win::ExtractReport& report = sink.report();
+
+  // Изменённые имена показываем всегда: это признак либо повреждения,
+  // либо умышленно опасного архива.
+  for (const std::string& adjusted : report.adjusted_paths) {
+    zor::Console::Err().Line(L"имя изменено: " +
+                             zor::win::Utf8ToWide(adjusted));
+  }
+  for (const std::string& error : report.errors) {
+    zor::Console::Err().Line(L"ошибка: " + zor::win::Utf8ToWide(error));
+  }
+
+  if (!status.ok()) {
+    zor::Console::Err().Line(L"ошибка: " +
+                             zor::win::Utf8ToWide(status.message()));
+    return 1;
+  }
+
+  std::wstring summary = L"Распаковано файлов: " +
+                         std::to_wstring(report.files_written);
+  if (report.directories_created != 0) {
+    summary += L", каталогов: " +
+               std::to_wstring(report.directories_created);
+  }
+  summary += L", объём: " + FormatSize(report.bytes_written);
+  if (report.skipped != 0) {
+    summary += L", пропущено: " + std::to_wstring(report.skipped);
+  }
+  out.Line(summary);
+
+  // Отдельно поясняем, почему пропущены ссылки: иначе непонятно, чего не
+  // хватает в распакованном дереве.
+  size_t links = 0;
+  for (size_t i = 0; i < archive->EntryCount(); ++i) {
+    const zor::EntryKind kind = archive->EntryAt(i).kind;
+    if (kind == zor::EntryKind::kSymlink ||
+        kind == zor::EntryKind::kHardLink) {
+      ++links;
+    }
+  }
+  if (links != 0) {
+    out.Line(L"Ссылок не воссоздано: " + std::to_wstring(links) +
+             L" (требуются права на создание ссылок в Windows)");
+  }
+
+  return report.errors.empty() ? 0 : 1;
+}
+
+int CommandAdd(const Options& options) {
+  auto& out = zor::Console::Out();
+
+  auto output = zor::win::CreateSeekableFileWriter(options.archive);
+  if (!output.ok()) {
+    zor::Console::Err().Line(L"ошибка: " +
+                             zor::win::Utf8ToWide(output.status().message()));
+    return 1;
+  }
+
+  zor::zip::WriteOptions write_options;
+  write_options.level = options.level;
+
+  auto writer = zor::zip::ZipWriter::Create(output.value().get(),
+                                            write_options);
+  if (!writer.ok()) {
+    zor::Console::Err().Line(L"ошибка: " +
+                             zor::win::Utf8ToWide(writer.status().message()));
+    return 1;
+  }
+
+  // Собираем список: для каждого пути либо сам файл, либо всё дерево.
+  struct Item {
+    std::wstring disk_path;
+    std::string archive_path;
+    bool is_directory = false;
+  };
+  std::vector<Item> items;
+
+  for (const std::wstring& input : options.inputs) {
+    auto info = zor::win::QueryFileInfo(input);
+    if (!info.ok()) {
+      zor::Console::Err().Line(L"пропущен: " + input);
+      continue;
+    }
+
+    // Имя внутри архива — последний элемент пути, чтобы при распаковке
+    // получилось то же дерево.
+    const std::wstring base = zor::win::FileName(input);
+    const std::wstring prefix = zor::win::ParentDirectory(
+        zor::win::ToAbsolutePath(input));
+
+    const auto relative_of = [&prefix](const std::wstring& full) {
+      std::wstring relative = full;
+      if (relative.size() > prefix.size() &&
+          relative.compare(0, prefix.size(), prefix) == 0) {
+        relative = relative.substr(prefix.size());
+      }
+      while (!relative.empty() &&
+             (relative.front() == L'\\' || relative.front() == L'/')) {
+        relative.erase(0, 1);
+      }
+      std::replace(relative.begin(), relative.end(), L'\\', L'/');
+      return zor::win::WideToUtf8(relative);
+    };
+
+    if (!info.value().is_directory) {
+      items.push_back({input, zor::win::WideToUtf8(base), false});
+      continue;
+    }
+
+    items.push_back({input, zor::win::WideToUtf8(base), true});
+
+    auto tree = zor::win::ListDirectoryRecursive(input);
+    if (!tree.ok()) {
+      zor::Console::Err().Line(L"ошибка обхода " + input + L": " +
+                               zor::win::Utf8ToWide(tree.status().message()));
+      continue;
+    }
+    for (const zor::win::FileInfo& entry : tree.value()) {
+      items.push_back({entry.full_path,
+                       relative_of(zor::win::ToAbsolutePath(entry.full_path)),
+                       entry.is_directory});
     }
   }
 
-  out.Line(std::wstring(72, L'-'));
-  out.Line(L"Всего: " + std::to_wstring(shown));
+  size_t added = 0;
+  uint64_t total_bytes = 0;
+
+  for (const Item& item : items) {
+    zor::zip::EntryRequest request;
+    request.path = item.archive_path;
+
+    auto info = zor::win::QueryFileInfo(item.disk_path);
+    if (info.ok()) {
+      if (info.value().has_modified) request.modified = info.value().modified;
+      request.windows_attributes = info.value().attributes;
+    }
+
+    zor::Status status = zor::Status::Ok();
+
+    if (item.is_directory) {
+      request.kind = zor::EntryKind::kDirectory;
+      status = writer.value()->AddDirectory(request);
+    } else {
+      auto content = zor::win::OpenFileReader(item.disk_path);
+      if (!content.ok()) {
+        zor::Console::Err().Line(
+            L"не открыт: " + item.disk_path + L" (" +
+            zor::win::Utf8ToWide(content.status().message()) + L")");
+        continue;
+      }
+      total_bytes += info.ok() ? info.value().size : 0;
+      status = writer.value()->AddFile(request, content.value().get());
+    }
+
+    if (!status.ok()) {
+      zor::Console::Err().Line(L"ошибка: " +
+                               zor::win::Utf8ToWide(status.message()));
+      return 1;
+    }
+
+    ++added;
+    if (!options.quiet && !item.is_directory) {
+      out.Line(L"добавлен  " + zor::win::Utf8ToWide(item.archive_path));
+    }
+  }
+
+  const zor::Status status = writer.value()->Finish();
+  if (!status.ok()) {
+    zor::Console::Err().Line(L"ошибка: " +
+                             zor::win::Utf8ToWide(status.message()));
+    return 1;
+  }
+
+  // Размер готового архива: по нему видно, что дало сжатие.
+  auto archive_info = zor::win::QueryFileInfo(options.archive);
+  std::wstring summary = L"Создан архив: элементов " + std::to_wstring(added);
+  if (archive_info.ok()) {
+    summary += L", размер " + FormatSize(archive_info.value().size);
+    if (total_bytes != 0) {
+      const unsigned percent = static_cast<unsigned>(
+          archive_info.value().size * 100 / total_bytes);
+      summary += L" (" + std::to_wstring(percent) + L"% от исходных " +
+                 FormatSize(total_bytes) + L")";
+    }
+  }
+  out.Line(summary);
   return 0;
+}
+
+bool ParseCharset(const std::wstring& name, zor::Charset* out) {
+  if (name == L"utf8")   { *out = zor::Charset::kUtf8;   return true; }
+  if (name == L"cp437")  { *out = zor::Charset::kCp437;  return true; }
+  if (name == L"cp866")  { *out = zor::Charset::kCp866;  return true; }
+  if (name == L"cp1251") { *out = zor::Charset::kCp1251; return true; }
+  if (name == L"cp850")  { *out = zor::Charset::kCp850;  return true; }
+  if (name == L"cp852")  { *out = zor::Charset::kCp852;  return true; }
+  return false;
 }
 
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
   std::vector<std::wstring> args(argv + 1, argv + argc);
-
-  std::wstring command = L"help";
-  std::wstring engine_path;
-  bool show_signatures = false;
-  bool writable_only = false;
+  Options options;
 
   for (size_t i = 0; i < args.size(); ++i) {
-    const std::wstring& arg = args[i];
-    if (arg == L"--engine") {
+    const std::wstring& argument = args[i];
+
+    if (argument == L"-o" || argument == L"--output") {
       if (i + 1 >= args.size()) {
-        zor::Console::Err().Line(L"ошибка: --engine требует путь к 7z.dll");
+        zor::Console::Err().Line(L"ошибка: -o требует каталог");
         return 2;
       }
-      engine_path = args[++i];
-    } else if (arg == L"--signatures") {
-      show_signatures = true;
-    } else if (arg == L"--writable") {
-      writable_only = true;
-    } else if (!arg.empty() && arg[0] == L'-') {
-      zor::Console::Err().Line(L"ошибка: неизвестный параметр " + arg);
+      options.output_directory = args[++i];
+    } else if (argument == L"-l" || argument == L"--level") {
+      if (i + 1 >= args.size()) {
+        zor::Console::Err().Line(L"ошибка: -l требует число от 0 до 9");
+        return 2;
+      }
+      options.level = _wtoi(args[++i].c_str());
+      if (options.level < 0 || options.level > 9) {
+        zor::Console::Err().Line(L"ошибка: уровень сжатия вне диапазона 0-9");
+        return 2;
+      }
+    } else if (argument == L"--charset") {
+      if (i + 1 >= args.size() || !ParseCharset(args[i + 1],
+                                                &options.charset)) {
+        zor::Console::Err().Line(
+            L"ошибка: --charset требует cp437, cp866, cp1251, cp850, "
+            L"cp852 или utf8");
+        return 2;
+      }
+      ++i;
+    } else if (argument == L"--overwrite") {
+      options.overwrite = zor::win::OverwritePolicy::kOverwrite;
+    } else if (argument == L"--skip") {
+      options.overwrite = zor::win::OverwritePolicy::kSkip;
+    } else if (argument == L"--rename") {
+      options.overwrite = zor::win::OverwritePolicy::kRename;
+    } else if (argument == L"--flatten") {
+      options.flatten = true;
+    } else if (argument == L"--tolerate") {
+      options.tolerate_errors = true;
+    } else if (argument == L"-q" || argument == L"--quiet") {
+      options.quiet = true;
+    } else if (!argument.empty() && argument[0] == L'-' &&
+               argument != L"-") {
+      zor::Console::Err().Line(L"ошибка: неизвестный параметр " + argument);
       return 2;
-    } else if (command == L"help") {
-      command = arg;
+    } else if (options.command.empty()) {
+      options.command = argument;
+    } else if (options.archive.empty()) {
+      options.archive = argument;
+    } else {
+      options.inputs.push_back(argument);
     }
   }
 
-  if (command == L"help" || command == L"--help") {
+  if (options.command.empty() || options.command == L"help" ||
+      options.command == L"-h" || options.command == L"--help") {
     PrintUsage();
     return 0;
   }
 
-  if (command == L"version") {
+  if (options.command == L"version" || options.command == L"--version") {
     zor::Console::Out().Line(L"Zor " + std::wstring(kVersion));
     return 0;
   }
 
-  if (command != L"formats" && command != L"engine") {
-    zor::Console::Err().Line(L"ошибка: неизвестная команда " + command);
+  if (options.archive.empty()) {
+    zor::Console::Err().Line(L"ошибка: не указан архив");
     zor::Console::Err().Line(L"Подсказка: zor help");
     return 2;
   }
 
-  // Команды ниже требуют движка.
-  zor::Library lib;
-  std::wstring error;
-  const bool loaded = engine_path.empty()
-                          ? lib.Load(&error)
-                          : lib.LoadFrom(engine_path, &error);
-  if (!loaded) {
-    zor::Console::Err().Line(L"ошибка: " + error);
+  // Создание архива не требует его открытия.
+  if (options.command == L"a" || options.command == L"add") {
+    if (options.inputs.empty()) {
+      zor::Console::Err().Line(L"ошибка: не указано, что добавлять в архив");
+      return 2;
+    }
+    return CommandAdd(options);
+  }
+
+  auto source = zor::win::OpenFileReader(options.archive);
+  if (!source.ok()) {
+    zor::Console::Err().Line(L"ошибка: " +
+                             zor::win::Utf8ToWide(source.status().message()));
     return 1;
   }
 
-  if (command == L"engine") return CommandEngine(lib);
-  return CommandFormats(lib, show_signatures, writable_only);
+  auto archive = OpenArchive(source.value().get(), options);
+  if (!archive.ok()) {
+    zor::Console::Err().Line(L"ошибка: " +
+                             zor::win::Utf8ToWide(archive.status().message()));
+    return 1;
+  }
+
+  zor::ArchiveReader* reader = archive.value().get();
+
+  if (options.command == L"l" || options.command == L"list") {
+    return CommandList(reader, options);
+  }
+  if (options.command == L"i" || options.command == L"info") {
+    return CommandInfo(reader);
+  }
+  if (options.command == L"t" || options.command == L"test") {
+    return CommandTest(reader, options);
+  }
+  if (options.command == L"x" || options.command == L"extract") {
+    return CommandExtract(reader, options);
+  }
+
+  zor::Console::Err().Line(L"ошибка: неизвестная команда " + options.command);
+  zor::Console::Err().Line(L"Подсказка: zor help");
+  return 2;
 }

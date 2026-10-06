@@ -41,6 +41,11 @@ else()
   )
   target_compile_options(zor_options INTERFACE -ffunction-sections -fdata-sections)
   target_link_options(zor_options INTERFACE -Wl,--gc-sections)
+
+  # Размер важен: малый exe без зависимостей — заметное преимущество в этой
+  # нише. Отладочные данные в поставке не нужны, а символы занимают больше,
+  # чем весь остальной код.
+  target_link_options(zor_options INTERFACE $<$<CONFIG:Release>:-s>)
 endif()
 
 # Предохранители времени исполнения в отладочной сборке: разбор недоверенных
@@ -86,6 +91,7 @@ if(WIN32)
   add_library(zor_platform STATIC
     src/platform/win/fs.cpp
     src/platform/win/console.cpp
+    src/platform/win/disk_sink.cpp
   )
 
   target_compile_definitions(zor_platform PUBLIC
@@ -101,6 +107,14 @@ if(WIN32)
   add_executable(zor_cli src/cli/main.cpp)
   set_target_properties(zor_cli PROPERTIES OUTPUT_NAME "zor")
   target_link_libraries(zor_cli PRIVATE zor_platform)
+
+  # Точка входа wmain вместо main: аргументы командной строки приходят в
+  # UTF-16, и преобразование через кодовую страницу исказило бы имена
+  # файлов на любом языке, кроме английского.
+  if(NOT MSVC)
+    target_compile_options(zor_cli PRIVATE -municode)
+    target_link_options(zor_cli PRIVATE -municode)
+  endif()
 
   # ------------------------------------------------------------------------
   # Эталонный стенд на 7z.dll

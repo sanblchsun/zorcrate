@@ -322,6 +322,8 @@ class ZipReader : public ArchiveReader {
   Status Extract(const std::vector<size_t>& indices,
                  ExtractSink* sink) override;
 
+  Result<std::string> ReadLinkTarget(size_t index) override;
+
  private:
   Status ReadCentralDirectory(const EndOfCentralDir& eocd);
   Result<size_t> ParseCentralEntry(const uint8_t* data, size_t available);
@@ -755,6 +757,34 @@ Status ZipReader::ExtractOneEntry(size_t index, Writer* out,
   }
 
   return Status::Ok();
+}
+
+Result<std::string> ZipReader::ReadLinkTarget(size_t index) {
+  if (index >= records_.size()) {
+    return Fail(Error::kInvalidArgument,
+                "элемент " + std::to_string(index) + " вне архива");
+  }
+
+  const Entry& entry = records_[index].entry;
+  if (entry.kind != EntryKind::kSymlink &&
+      entry.kind != EntryKind::kHardLink) {
+    return std::string();
+  }
+
+  // Путь не бывает длиннее предела файловой системы; большее значение
+  // означает, что это не ссылка, а что-то другое.
+  constexpr uint64_t kMaxLinkLength = 64 * 1024;
+  if (entry.size > kMaxLinkLength) {
+    return Fail(Error::kBadFormat,
+                "цель ссылки \"" + entry.path + "\" неправдоподобно велика");
+  }
+
+  MemoryWriter out;
+  uint64_t done = 0;
+  ZOR_RETURN_IF_ERROR(ExtractOneEntry(index, &out, nullptr, &done, entry.size));
+
+  const std::vector<uint8_t>& bytes = out.data();
+  return std::string(bytes.begin(), bytes.end());
 }
 
 Status ZipReader::Extract(const std::vector<size_t>& indices,

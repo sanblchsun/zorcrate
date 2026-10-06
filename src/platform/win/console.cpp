@@ -1,4 +1,4 @@
-#include "zor_console.h"
+#include "console.h"
 
 #include <windows.h>
 

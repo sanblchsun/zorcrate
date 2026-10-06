@@ -1,6 +1,6 @@
-#include "zor_library.h"
+#include "sz_library.h"
 
-#include "zor_prop.h"
+#include "sz_prop.h"
 
 #include <algorithm>
 #include <cwctype>

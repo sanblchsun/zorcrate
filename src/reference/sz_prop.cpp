@@ -1,4 +1,4 @@
-#include "zor_prop.h"
+#include "sz_prop.h"
 
 #include <cstring>
 

@@ -13,7 +13,9 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
+#include "zor/archive/entry.h"
 #include "zor/io/stream.h"
 #include "zor/zor_status.h"
 
@@ -56,6 +58,34 @@ bool IsDirectory(const std::wstring& path);
 bool CreateDirectories(const std::wstring& path);
 
 // --------------------------------------------------------------------------
+// Сведения о файлах и обход каталогов
+// --------------------------------------------------------------------------
+
+struct FileInfo {
+  std::wstring full_path;
+  std::wstring name;          // только имя, без каталога
+  bool is_directory = false;
+  bool is_reparse_point = false;   // ссылка или точка соединения
+  uint64_t size = 0;
+  uint32_t attributes = 0;
+  Timestamp modified;
+  bool has_modified = false;
+};
+
+// Сведения об одном файле или каталоге.
+Result<FileInfo> QueryFileInfo(const std::wstring& path);
+
+// Содержимое каталога, по одному уровню. Порядок устойчивый, чтобы
+// повторная сборка архива давала тот же результат.
+Result<std::vector<FileInfo>> ListDirectory(const std::wstring& path);
+
+// Все файлы и каталоги внутри path, включая вложенные.
+//
+// Точки повторного разбора не раскрываются: иначе соединение, указывающее
+// на родительский каталог, увело бы обход в бесконечный цикл.
+Result<std::vector<FileInfo>> ListDirectoryRecursive(const std::wstring& path);
+
+// --------------------------------------------------------------------------
 // Файловые потоки
 // --------------------------------------------------------------------------
 
@@ -64,5 +94,9 @@ Result<SeekableReaderPtr> OpenFileReader(const std::wstring& path);
 
 // Создаёт или перезаписывает файл.
 Result<WriterPtr> CreateFileWriter(const std::wstring& path);
+
+// То же, но с возможностью вернуться назад: нужно при создании архивов,
+// где заголовки переписываются после сжатия данных.
+Result<SeekableWriterPtr> CreateSeekableFileWriter(const std::wstring& path);
 
 }  // namespace zor::win

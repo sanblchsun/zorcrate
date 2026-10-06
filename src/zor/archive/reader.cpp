@@ -95,6 +95,16 @@ uint64_t ArchiveReader::TotalUnpackedSize(
   return total;
 }
 
+Result<std::string> ArchiveReader::ReadLinkTarget(size_t index) {
+  if (index >= EntryCount()) {
+    return Fail(Error::kInvalidArgument,
+                "элемент " + std::to_string(index) + " вне архива");
+  }
+  // По умолчанию считаем, что цель уже прочитана вместе с метаданными —
+  // так устроен tar. Форматы, хранящие её в содержимом, переопределяют.
+  return EntryAt(index).link_target;
+}
+
 std::vector<size_t> ArchiveReader::AllIndices() const {
   std::vector<size_t> all(EntryCount());
   for (size_t i = 0; i < all.size(); ++i) all[i] = i;

@@ -13,8 +13,8 @@
 #include <string>
 #include <vector>
 
-#include "../sevenzip/sz_abi.h"
-#include "zor_com.h"
+#include "sz_abi.h"
+#include "sz_com.h"
 
 namespace zor {
 
