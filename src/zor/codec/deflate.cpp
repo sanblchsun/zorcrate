@@ -164,7 +164,6 @@ class Deflater::Impl {
   size_t window_end_ = 0;      // сколько данных лежит в окне
   size_t position_ = 0;        // текущая позиция разбора
   size_t lookahead_ = 0;       // данных впереди позиции
-  size_t block_start_ = 0;     // начало данных текущего блока в окне
   uint64_t total_shift_ = 0;   // сколько уже вытеснено из окна
 
   std::vector<uint32_t> hash_head_;   // последняя позиция с данным хешем
@@ -185,14 +184,24 @@ class Deflater::Impl {
   // превращён в символ.
   size_t block_bytes_ = 0;
 
-  // Доступны ли ещё исходные данные текущего блока.
+  // Начало данных текущего блока вычисляется от текущей позиции, а не
+  // хранится отдельно.
   //
-  // Блок без сжатия пишет их напрямую, поэтому требует их наличия в окне.
-  // Остальным типам блока данные не нужны: символы уже накоплены. Когда
-  // начало блока вытесняется из окна, мы просто перестаём рассматривать
-  // вариант без сжатия, а не выводим блок досрочно — иначе на каждые 32 КБ
-  // приходилась бы своя таблица Хаффмана, и сжатие заметно ухудшалось бы.
-  bool stored_block_possible_ = true;
+  // Хранимое значение приходилось бы поправлять при каждом сдвиге окна, и
+  // любая пропущенная поправка давала бы указатель за пределы буфера —
+  // именно так и возникала запись блока без сжатия из чужой памяти.
+  //
+  // Отрицательный результат означает, что начало блока уже вытеснено из
+  // окна. Блок от этого не портится: его символы накоплены, и подходит
+  // любой тип, кроме блока без сжатия, которому нужны исходные данные.
+  int64_t BlockStartOffset() const {
+    return static_cast<int64_t>(position_) - (match_available_ ? 1 : 0) -
+           static_cast<int64_t>(block_bytes_);
+  }
+
+  bool StoredBlockPossible() const {
+    return BlockStartOffset() >= 0 && block_bytes_ <= 65535;
+  }
   std::array<uint32_t, kLiteralSymbols> literal_freq_{};
   std::array<uint32_t, kDistanceSymbols> distance_freq_{};
 
@@ -344,17 +353,9 @@ Status Deflater::Impl::SlideWindow() {
 
   position_ -= kWindowSize;
   window_end_ -= kWindowSize;
-
-  // Начало блока могло оказаться в вытесненной половине. Тогда вариант без
-  // сжатия для этого блока больше недоступен, но сам блок остаётся годным:
-  // его символы уже накоплены.
-  if (block_start_ >= kWindowSize) {
-    block_start_ -= kWindowSize;
-  } else {
-    block_start_ = 0;
-    stored_block_possible_ = false;
-  }
   total_shift_ += kWindowSize;
+  // Начало блока поправлять не нужно: оно вычисляется от позиции разбора,
+  // которая только что сдвинулась вместе с данными.
 
   // Позиции в таблице сдвигаются вместе с данными; вышедшие за окно
   // помечаются отсутствующими.
@@ -798,10 +799,22 @@ Status Deflater::Impl::WriteStoredBlock(bool last_block) {
   ZOR_RETURN_IF_ERROR(writer_.AlignToByte());
 
   const size_t raw_size = block_bytes_;
+  const int64_t start = BlockStartOffset();
+
+  // Защита от собственной ошибки: сюда нельзя попасть, когда данных блока
+  // в окне уже нет, но цена промаха — чтение чужой памяти.
+  if (start < 0 || static_cast<size_t>(start) + raw_size > window_end_) {
+    return Fail(Error::kInternal,
+                "данные блока без сжатия вне окна: начало " +
+                    std::to_string(start) + ", длина " +
+                    std::to_string(raw_size) + ", в окне " +
+                    std::to_string(window_end_));
+  }
+
   ZOR_RETURN_IF_ERROR(writer_.WriteBits(static_cast<uint32_t>(raw_size), 16));
   ZOR_RETURN_IF_ERROR(
       writer_.WriteBits(static_cast<uint32_t>(~raw_size & 0xFFFF), 16));
-  return writer_.WriteBytes(&window_[block_start_], raw_size);
+  return writer_.WriteBytes(&window_[static_cast<size_t>(start)], raw_size);
 }
 
 Status Deflater::Impl::EmitBlock(bool last_block) {
@@ -826,8 +839,7 @@ Status Deflater::Impl::EmitBlock(bool last_block) {
   // Блок без сжатия хранит длину в 16 битах, поэтому длиннее не бывает,
   // и требует исходных данных в окне.
   const uint64_t stored_bits =
-      (stored_block_possible_ && block_bytes_ <= 65535) ? StoredBlockBits()
-                                                        : UINT64_MAX;
+      StoredBlockPossible() ? StoredBlockBits() : UINT64_MAX;
 
   // Выбираем самый дешёвый способ. Для несжимаемых данных это блок без
   // сжатия, для коротких — готовые коды, иначе свои.
@@ -843,9 +855,7 @@ Status Deflater::Impl::EmitBlock(bool last_block) {
   distances_.clear();
   literal_freq_.fill(0);
   distance_freq_.fill(0);
-  block_start_ += block_bytes_;
   block_bytes_ = 0;
-  stored_block_possible_ = true;
   return Status::Ok();
 }
 

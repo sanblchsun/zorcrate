@@ -218,6 +218,33 @@ ZOR_TEST(Deflate_уровень_выше_сжимает_не_хуже) {
   }
 }
 
+ZOR_TEST(Deflate_крупные_данные_со_сменой_типа_блоков) {
+  // Чередование сжимаемых и несжимаемых участков на объёме, многократно
+  // превышающем окно: упаковщик постоянно меняет тип блока и сдвигает
+  // окно. Именно на таких данных обнаруживалась запись блока без сжатия
+  // из области за пределами окна — начало блока хранилось отдельно и
+  // рассинхронизировалось со сдвигом.
+  std::string payload;
+  payload.reserve(8 * 1024 * 1024);
+
+  uint32_t state = 777;
+  while (payload.size() < 8u * 1024 * 1024) {
+    payload.append(40000, 'B');             // сжимается почти полностью
+    for (int i = 0; i < 40000; ++i) {       // не сжимается вовсе
+      state = state * 1103515245u + 12345u;
+      payload.push_back(static_cast<char>((state >> 16) & 0xFF));
+    }
+  }
+
+  for (const int level : {1, 6}) {
+    zor::Status status;
+    const std::string restored =
+        RoundTrip(payload, level, zor::DeflateWrapper::kRaw, nullptr, &status);
+    ZOR_EXPECT_OK(status);
+    ZOR_EXPECT_TRUE(restored == payload);
+  }
+}
+
 ZOR_TEST(Deflate_контрольная_сумма_оболочки_верна) {
   // Если бы сумма считалась не по всем данным, распаковщик её отверг.
   const std::string payload = Pseudorandom(70000, 7);
