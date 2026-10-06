@@ -11,6 +11,7 @@
 
 #include "create_dialog.h"
 #include "platform/win/disk_sink.h"
+#include "progress_dialog.h"
 #include "platform/win/fs.h"
 #include "resource.h"
 #include "zor/format/zip/zip_writer.h"
@@ -136,6 +137,8 @@ class MainWindow::Impl {
   HWND window_ = nullptr;
   HWND list_ = nullptr;
   HWND status_ = nullptr;
+  HWND toolbar_ = nullptr;
+  HWND path_bar_ = nullptr;
 
   std::wstring archive_path_;
   SeekableReaderPtr source_;
@@ -227,6 +230,57 @@ LRESULT MainWindow::Impl::HandleMessage(UINT message, WPARAM wparam,
 }
 
 void MainWindow::Impl::CreateChildren() {
+  // Панель с основными действиями. Подписи текстом, без значков: значок
+  // без подписи приходится угадывать, а подпись понятна сразу.
+  toolbar_ = CreateWindowExW(
+      0, TOOLBARCLASSNAMEW, L"",
+      WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST | CCS_NODIVIDER,
+      0, 0, 0, 0, window_, reinterpret_cast<HMENU>(IDC_TOOLBAR), instance_,
+      nullptr);
+
+  SendMessageW(toolbar_, TB_BUTTONSTRUCTSIZE, sizeof(TBBUTTON), 0);
+  SendMessageW(toolbar_, TB_SETEXTENDEDSTYLE, 0, TBSTYLE_EX_MIXEDBUTTONS);
+
+  const struct {
+    const wchar_t* text;
+    int command;
+  } buttons[] = {
+      {L"Добавить", IDM_FILE_CREATE_FILES},
+      {L"Извлечь", IDM_ACTION_EXTRACT_TO},
+      {L"Проверить", IDM_ACTION_TEST},
+      {L"Вверх", IDM_VIEW_UP},
+  };
+
+  std::vector<TBBUTTON> items;
+  for (const auto& button : buttons) {
+    const INT_PTR label = SendMessageW(
+        toolbar_, TB_ADDSTRINGW, 0,
+        reinterpret_cast<LPARAM>(
+            (std::wstring(button.text) + L"\0\0").c_str()));
+
+    TBBUTTON item = {};
+    item.iBitmap = I_IMAGENONE;
+    item.idCommand = button.command;
+    item.fsState = TBSTATE_ENABLED;
+    item.fsStyle = BTNS_BUTTON | BTNS_AUTOSIZE | BTNS_SHOWTEXT;
+    item.iString = label;
+    items.push_back(item);
+  }
+  SendMessageW(toolbar_, TB_ADDBUTTONS, items.size(),
+               reinterpret_cast<LPARAM>(items.data()));
+  SendMessageW(toolbar_, TB_AUTOSIZE, 0, 0);
+
+  // Строка с текущим местом внутри архива: без неё непонятно, в каком
+  // каталоге находишься после перехода вглубь.
+  path_bar_ = CreateWindowExW(
+      WS_EX_STATICEDGE, L"STATIC", L"",
+      WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 0, 0, 0, 0,
+      window_, reinterpret_cast<HMENU>(IDC_PATH_BAR), instance_, nullptr);
+  SendMessageW(path_bar_, WM_SETFONT,
+               reinterpret_cast<WPARAM>(
+                   GetStockObject(DEFAULT_GUI_FONT)),
+               TRUE);
+
   // Список файлов. Режим с обратными вызовами: содержимое запрашивается
   // по мере отрисовки, поэтому открытие огромного архива не требует
   // создания сотен тысяч строк.
@@ -273,13 +327,24 @@ void MainWindow::Impl::LayoutChildren() {
   RECT client = {};
   GetClientRect(window_, &client);
 
-  // Строка состояния сама выбирает высоту; список занимает остальное.
+  // Панель и строка состояния сами выбирают высоту, список занимает
+  // всё оставшееся место.
+  SendMessageW(toolbar_, TB_AUTOSIZE, 0, 0);
+  RECT toolbar_rect = {};
+  GetWindowRect(toolbar_, &toolbar_rect);
+  const int toolbar_height = toolbar_rect.bottom - toolbar_rect.top;
+
   SendMessageW(status_, WM_SIZE, 0, 0);
   RECT status_rect = {};
   GetWindowRect(status_, &status_rect);
   const int status_height = status_rect.bottom - status_rect.top;
 
-  MoveWindow(list_, 0, 0, client.right, client.bottom - status_height, TRUE);
+  constexpr int kPathHeight = 22;
+  MoveWindow(path_bar_, 0, toolbar_height, client.right, kPathHeight, TRUE);
+
+  const int list_top = toolbar_height + kPathHeight;
+  MoveWindow(list_, 0, list_top, client.right,
+             client.bottom - list_top - status_height, TRUE);
 }
 
 void MainWindow::Impl::UpdateStatus(const std::wstring& text) {
@@ -356,6 +421,7 @@ void MainWindow::Impl::CloseArchive() {
   rows_.clear();
   ListView_SetItemCountEx(list_, 0, 0);
   SetWindowTextW(window_, kAppTitle);
+  if (path_bar_ != nullptr) SetWindowTextW(path_bar_, L"");
   UpdateStatus(L"Архив не открыт");
 }
 
@@ -435,6 +501,14 @@ void MainWindow::Impl::RebuildRows() {
   ListView_SetItemCountEx(list_, static_cast<int>(rows_.size()),
                           LVSICF_NOSCROLL);
   InvalidateRect(list_, nullptr, TRUE);
+
+  // Где мы находимся: имя архива и путь внутри него.
+  std::wstring location;
+  if (!archive_path_.empty()) {
+    location = win::FileName(archive_path_);
+    if (!prefix.empty()) location += L"\\" + win::Utf8ToWide(prefix);
+  }
+  SetWindowTextW(path_bar_, location.c_str());
 
   std::wstring status = L"Файлов: " + std::to_wstring(file_count);
   if (!subdirectories.empty()) {
@@ -557,9 +631,45 @@ void MainWindow::Impl::ExtractSelected(bool ask_destination) {
   options.overwrite = win::OverwritePolicy::kRename;
 
   win::DiskSink sink(options);
-  const Status status = archive_->Extract(indices, &sink);
+
+  // Приёмник сообщает ход выполнения в объект, который читает окно.
+  // Делать это напрямую нельзя: распаковка идёт в другом потоке.
+  struct Bridge {
+    ProgressReport* report;
+  };
+  Bridge bridge{nullptr};
+
+  ArchiveReader* reader = archive_.get();
+  const uint64_t total = reader->TotalUnpackedSize(indices);
+
+  const Status status = RunWithProgress(
+      window_, instance_, L"Распаковка",
+      [&](ProgressReport* report) -> Status {
+        bridge.report = report;
+        report->SetTotal(total);
+
+        sink.SetProgressReporter(
+            [](void* raw, const Entry& entry, uint64_t done, uint64_t) {
+              auto* bridge = static_cast<Bridge*>(raw);
+              bridge->report->SetDone(done);
+              if (!entry.path.empty()) {
+                bridge->report->SetCurrentItem(entry.path);
+              }
+              return !bridge->report->IsCancelled();
+            },
+            &bridge);
+
+        return reader->Extract(indices, &sink);
+      });
 
   const win::ExtractReport& report = sink.report();
+
+  if (status.code() == Error::kCancelled) {
+    UpdateStatus(L"Распаковка отменена. Готово файлов: " +
+                 std::to_wstring(report.files_written));
+    return;
+  }
+
   if (!status.ok()) {
     ShowError(L"Распаковка прервана:\n" + win::Utf8ToWide(status.message()));
     return;
@@ -570,8 +680,6 @@ void MainWindow::Impl::ExtractSelected(bool ask_destination) {
                          L"\nОбъём: " + FormatSize(report.bytes_written) +
                          L"\n\nКуда: " + destination;
   if (!report.adjusted_paths.empty()) {
-    // Изменённые имена показываем обязательно: это признак либо
-    // повреждения, либо умышленно опасного архива.
     message += L"\n\nИзменено имён: " +
                std::to_wstring(report.adjusted_paths.size()) +
                L" (небезопасные пути)";
@@ -658,58 +766,118 @@ void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
     }
   }
 
-  // Пока идёт запись, курсор показывает занятость: для больших наборов
-  // это единственный признак, что программа работает.
-  HCURSOR previous = SetCursor(LoadCursorW(nullptr, IDC_WAIT));
+  // Общий объём для показа хода выполнения: считается заранее, чтобы
+  // полоса двигалась равномерно, а не рывками по числу файлов.
+  uint64_t planned_bytes = 0;
+  for (const Item& item : items) {
+    if (item.is_directory) continue;
+    auto info = win::QueryFileInfo(item.disk_path);
+    if (info.ok()) planned_bytes += info.value().size;
+  }
 
   size_t added = 0;
   uint64_t total_bytes = 0;
   std::wstring failure;
+  bool cancelled = false;
 
-  for (const Item& item : items) {
-    zip::EntryRequest entry;
-    entry.path = item.archive_path;
+  const Status run_status = RunWithProgress(
+      window_, instance_, L"Создание архива",
+      [&](ProgressReport* report) -> Status {
+        report->SetTotal(planned_bytes);
+        uint64_t done = 0;
 
-    auto info = win::QueryFileInfo(item.disk_path);
-    if (info.ok()) {
-      if (info.value().has_modified) entry.modified = info.value().modified;
-      entry.windows_attributes = info.value().attributes;
-    }
+        for (const Item& item : items) {
+          if (report->IsCancelled()) {
+            cancelled = true;
+            return Fail(Error::kCancelled, "операция отменена");
+          }
 
-    Status status = Status::Ok();
-    if (item.is_directory) {
-      entry.kind = EntryKind::kDirectory;
-      status = writer.value()->AddDirectory(entry);
-    } else {
-      auto content = win::OpenFileReader(item.disk_path);
-      if (!content.ok()) continue;   // файл мог исчезнуть или быть занят
-      total_bytes += info.ok() ? info.value().size : 0;
-      status = writer.value()->AddFile(entry, content.value().get());
-    }
+          report->SetCurrentItem(item.archive_path);
 
-    if (!status.ok()) {
-      failure = win::Utf8ToWide(status.message());
-      break;
-    }
-    ++added;
-  }
+          zip::EntryRequest entry;
+          entry.path = item.archive_path;
 
-  if (failure.empty()) {
+          auto info = win::QueryFileInfo(item.disk_path);
+          if (info.ok()) {
+            if (info.value().has_modified) entry.modified = info.value().modified;
+            entry.windows_attributes = info.value().attributes;
+          }
+
+          Status status = Status::Ok();
+          if (item.is_directory) {
+            entry.kind = EntryKind::kDirectory;
+            status = writer.value()->AddDirectory(entry);
+          } else {
+            auto content = win::OpenFileReader(item.disk_path);
+            if (!content.ok()) continue;   // файл мог исчезнуть или быть занят
+
+            // Ход выполнения отсчитывается по мере чтения, а не по числу
+            // готовых файлов: иначе на одном большом файле полоса стояла бы
+            // на месте от начала до конца работы.
+            class CountingReader : public Reader {
+             public:
+              CountingReader(Reader* source, ProgressReport* report,
+                             uint64_t* done)
+                  : source_(source), report_(report), done_(done) {}
+
+              Result<size_t> Read(void* buffer, size_t size) override {
+                if (report_->IsCancelled()) {
+                  return Fail(Error::kCancelled, "операция отменена");
+                }
+                Result<size_t> got = source_->Read(buffer, size);
+                if (got.ok()) {
+                  *done_ += got.value();
+                  report_->SetDone(*done_);
+                }
+                return got;
+              }
+
+             private:
+              Reader* source_;
+              ProgressReport* report_;
+              uint64_t* done_;
+            };
+
+            const uint64_t size = info.ok() ? info.value().size : 0;
+            total_bytes += size;
+
+            CountingReader counting(content.value().get(), report, &done);
+            status = writer.value()->AddFile(entry, &counting);
+          }
+
+          if (!status.ok()) {
+            failure = win::Utf8ToWide(status.message());
+            return status;
+          }
+          ++added;
+        }
+        return Status::Ok();
+      });
+
+  (void)run_status;
+
+  if (failure.empty() && !cancelled) {
     const Status status = writer.value()->Finish();
     if (!status.ok()) failure = win::Utf8ToWide(status.message());
-  }
-
-  SetCursor(previous);
-
-  if (!failure.empty()) {
-    ShowError(L"Не удалось создать архив:\n" + failure);
-    return;
   }
 
   // Порядок важен: писатель держит указатель на поток, поэтому сначала
   // освобождается он, и только потом закрывается файл.
   writer.value().reset();
   output.value().reset();
+
+  if (cancelled) {
+    // Недописанный архив оставлять нельзя: он выглядит как готовый,
+    // но часть файлов в нём отсутствует.
+    DeleteFileW(win::ToExtendedPath(request.archive_path).c_str());
+    UpdateStatus(L"Создание архива отменено");
+    return;
+  }
+
+  if (!failure.empty()) {
+    ShowError(L"Не удалось создать архив:\n" + failure);
+    return;
+  }
 
   auto archive_info = win::QueryFileInfo(request.archive_path);
   std::wstring message = L"Архив создан.\n\nЭлементов: " +

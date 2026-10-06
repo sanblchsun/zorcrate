@@ -29,3 +29,11 @@
 #define IDC_SHOW_PASSWORD    2006
 #define IDC_SOURCE_INFO      2007
 #define IDC_AES_BITS         2008
+
+// Окно хода выполнения
+#define IDC_PROGRESS_BAR     2101
+#define IDC_PROGRESS_FILE    2102
+#define IDC_PROGRESS_SIZE    2103
+#define IDC_PROGRESS_SPEED   2104
+#define IDC_PROGRESS_ELAPSED 2105
+#define IDC_PROGRESS_LEFT    2106

@@ -37,6 +37,7 @@ class DialogBuilder {
   void AddComboBox(int id, int x, int y, int width, int height);
   void AddGroupBox(const std::wstring& text, int x, int y, int width,
                    int height);
+  void AddProgressBar(int id, int x, int y, int width, int height);
 
   // Показывает диалог и возвращает код завершения.
   INT_PTR Show(HWND parent, HINSTANCE instance, DLGPROC procedure,

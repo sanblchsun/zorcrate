@@ -1,5 +1,7 @@
 #include "dialog_builder.h"
 
+#include <commctrl.h>
+
 #include <cstring>
 
 namespace zor::gui {
@@ -117,6 +119,23 @@ void DialogBuilder::AddComboBox(int id, int x, int y, int width, int height) {
 void DialogBuilder::AddGroupBox(const std::wstring& text, int x, int y,
                                 int width, int height) {
   AddControl(kClassButton, text, -1, x, y, width, height, BS_GROUPBOX);
+}
+
+void DialogBuilder::AddProgressBar(int id, int x, int y, int width,
+                                   int height) {
+  // Полоса хода — не встроенный класс, поэтому её имя записывается строкой.
+  Align();
+  PutDword(WS_CHILD | WS_VISIBLE | PBS_SMOOTH);
+  PutDword(0);
+  PutWord(static_cast<uint16_t>(x));
+  PutWord(static_cast<uint16_t>(y));
+  PutWord(static_cast<uint16_t>(width));
+  PutWord(static_cast<uint16_t>(height));
+  PutWord(static_cast<uint16_t>(id));
+  PutString(PROGRESS_CLASSW);
+  PutString(L"");
+  PutWord(0);
+  ++control_count_;
 }
 
 INT_PTR DialogBuilder::Show(HWND parent, HINSTANCE instance,

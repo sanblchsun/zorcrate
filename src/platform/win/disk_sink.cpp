@@ -51,6 +51,9 @@ class DiskSink::Impl {
   WriterPtr writer;
   std::wstring current_path;
   bool skip_current = false;
+  // Элемент, который обрабатывается сейчас: нужен, чтобы сообщать его имя
+  // вместе с ходом выполнения.
+  Entry current_entry;
 };
 
 DiskSink::DiskSink(const ExtractToDiskOptions& options)
@@ -63,6 +66,7 @@ Result<Writer*> DiskSink::BeginEntry(size_t index, const Entry& entry) {
   impl_->writer.reset();
   impl_->current_path.clear();
   impl_->skip_current = false;
+  impl_->current_entry = entry;
 
   // Единственное место, где путь из архива превращается в путь на диске.
   const SanitizedPath safe = SanitizeArchivePath(entry.path);
@@ -222,8 +226,9 @@ Status DiskSink::EndEntry(size_t index, const Entry& entry,
 
 bool DiskSink::ReportProgress(uint64_t done, uint64_t total) {
   if (reporter_ == nullptr) return true;
-  Entry empty;
-  return reporter_(reporter_context_, empty, done, total);
+  // Передаём обрабатываемый элемент: без его имени показывать ход работы
+  // почти бессмысленно — непонятно, на чём программа задержалась.
+  return reporter_(reporter_context_, impl_->current_entry, done, total);
 }
 
 }  // namespace zor::win

@@ -121,6 +121,7 @@ if(WIN32)
     src/gui/window.cpp
     src/gui/dialog_builder.cpp
     src/gui/create_dialog.cpp
+    src/gui/progress_dialog.cpp
   )
   set_target_properties(zor_gui PROPERTIES OUTPUT_NAME "zor-gui")
   target_link_libraries(zor_gui PRIVATE zor_platform comctl32 shell32 ole32 comdlg32)
