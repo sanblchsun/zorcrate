@@ -109,6 +109,44 @@ std::string BuildAesExtraField(AesStrength strength, uint16_t real_method) {
   return field;
 }
 
+// Сжат ли файл уже по своему устройству.
+//
+// Видео, фотографии, музыка и готовые архивы сжаты собственными способами,
+// заметно более сильными, чем deflate. Повторное сжатие даёт считанные
+// проценты, зато тратит время и нагружает процессор — на медленном диске
+// это прямо увеличивает время работы.
+//
+// Расширение — признак ненадёжный, но здесь он и не решает: при сомнении
+// данные всё равно пробуются на сжимаемость.
+bool LooksAlreadyCompressed(const std::string& path) {
+  const size_t dot = path.find_last_of('.');
+  if (dot == std::string::npos) return false;
+
+  std::string extension = path.substr(dot + 1);
+  for (char& c : extension) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+
+  static const char* const kCompressed[] = {
+      // Видео
+      "mp4", "mkv", "avi", "mov", "wmv", "flv", "webm", "m4v", "mpg", "mpeg",
+      "3gp", "ts", "vob",
+      // Изображения
+      "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "jxl",
+      // Звук
+      "mp3", "aac", "ogg", "opus", "flac", "m4a", "wma", "ape",
+      // Архивы и образы
+      "zip", "7z", "rar", "gz", "bz2", "xz", "zst", "lz4", "cab", "arj",
+      "lzh", "iso", "dmg", "apk", "jar", "war", "whl", "crx", "xpi",
+      "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub",
+  };
+
+  for (const char* known : kCompressed) {
+    if (extension == known) return true;
+  }
+  return false;
+}
+
 // Содержит ли строка байты вне ASCII: от этого зависит признак UTF-8.
 bool HasNonAsciiBytes(const std::string& text) {
   return std::any_of(text.begin(), text.end(), [](char c) {
@@ -278,7 +316,15 @@ Status ZipWriter::Impl::AddEntry(const EntryRequest& request, Reader* content,
     if (is_directory) entry.external_attributes |= 0x10;
   }
 
-  const int level = request.level.value_or(options_.level);
+  int level = request.level.value_or(options_.level);
+
+  // Уже сжатые данные сохраняем как есть, если уровень не задан для этого
+  // элемента явно: явное указание пользователя важнее нашей догадки.
+  if (options_.skip_compressed && !request.level.has_value() && level > 0 &&
+      LooksAlreadyCompressed(entry.path)) {
+    level = 0;
+  }
+
   const bool compress = !is_directory && level > 0;
   entry.real_method = compress ? method::kDeflate : method::kStore;
 

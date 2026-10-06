@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <string>
 #include <vector>
@@ -419,6 +420,7 @@ int CommandTest(zor::ArchiveReader* archive, const Options& options) {
 
 int CommandExtract(zor::ArchiveReader* archive, const Options& options) {
   auto& out = zor::Console::Out();
+  const auto started = std::chrono::steady_clock::now();
 
   zor::win::ExtractToDiskOptions sink_options;
   sink_options.target_directory =
@@ -485,6 +487,18 @@ int CommandExtract(zor::ArchiveReader* archive, const Options& options) {
   if (report.skipped != 0) {
     summary += L", пропущено: " + std::to_wstring(report.skipped);
   }
+
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
+          .count();
+  if (seconds > 0.05 && report.bytes_written > 0) {
+    wchar_t timing[64];
+    const double megabytes =
+        static_cast<double>(report.bytes_written) / (1024.0 * 1024.0);
+    swprintf(timing, 64, L", за %.1f с (%.0f МБ/с)", seconds,
+             megabytes / seconds);
+    summary += timing;
+  }
   out.Line(summary);
 
   // Отдельно поясняем, почему пропущены ссылки: иначе непонятно, чего не
@@ -507,6 +521,7 @@ int CommandExtract(zor::ArchiveReader* archive, const Options& options) {
 
 int CommandAdd(const Options& options) {
   auto& out = zor::Console::Out();
+  const auto started = std::chrono::steady_clock::now();
 
   auto output = zor::win::CreateSeekableFileWriter(options.archive);
   if (!output.ok()) {
@@ -676,6 +691,21 @@ int CommandAdd(const Options& options) {
   }
   if (!write_options.password.empty()) {
     summary += L", зашифрован AES-" + std::to_wstring(options.aes_bits);
+  }
+
+  const double seconds =
+      std::chrono::duration<double>(std::chrono::steady_clock::now() - started)
+          .count();
+  if (seconds > 0.05) {
+    wchar_t timing[64];
+    swprintf(timing, 64, L", за %.1f с", seconds);
+    summary += timing;
+    if (total_bytes > 0) {
+      const double megabytes =
+          static_cast<double>(total_bytes) / (1024.0 * 1024.0);
+      swprintf(timing, 64, L" (%.0f МБ/с)", megabytes / seconds);
+      summary += timing;
+    }
   }
   out.Line(summary);
   return 0;
