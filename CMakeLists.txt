@@ -113,6 +113,21 @@ if(WIN32)
 
   target_link_libraries(zor_platform PUBLIC zor_core)
 
+  # ----------------------------------------------------------------------
+  # Графическая программа
+  # ----------------------------------------------------------------------
+  add_executable(zor_gui WIN32
+    src/gui/main.cpp
+    src/gui/window.cpp
+  )
+  set_target_properties(zor_gui PROPERTIES OUTPUT_NAME "zor-gui")
+  target_link_libraries(zor_gui PRIVATE zor_platform comctl32 shell32 ole32 comdlg32)
+
+  if(NOT MSVC)
+    target_compile_options(zor_gui PRIVATE -municode)
+    target_link_options(zor_gui PRIVATE -municode)
+  endif()
+
   add_executable(zor_cli src/cli/main.cpp)
   set_target_properties(zor_cli PROPERTIES OUTPUT_NAME "zor")
   target_link_libraries(zor_cli PRIVATE zor_platform)
