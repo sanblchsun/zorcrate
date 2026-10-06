@@ -10,6 +10,8 @@ add_executable(zor_tests
   native/test_inflate.cpp
   native/test_zip.cpp
   native/test_zip_writer.cpp
+  native/test_crypto.cpp
+  native/test_zip_crypto.cpp
   native/test_deflate.cpp
   native/test_charset.cpp
   native/test_dos_time.cpp

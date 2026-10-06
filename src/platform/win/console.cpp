@@ -76,6 +76,43 @@ void Console::Write(const std::wstring& text) {
   }
 }
 
+bool Console::ReadPassword(const std::wstring& prompt, std::wstring* out) {
+  if (out == nullptr) return false;
+  out->clear();
+
+  HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
+  if (input == INVALID_HANDLE_VALUE || input == nullptr) return false;
+
+  DWORD mode = 0;
+  if (!GetConsoleMode(input, &mode)) return false;   // ввод перенаправлен
+
+  Console::Out().Write(prompt);
+
+  // Отключаем отображение вводимого; остальные режимы сохраняем, чтобы
+  // работали забой и ввод по строке.
+  const DWORD quiet_mode = mode & ~static_cast<DWORD>(ENABLE_ECHO_INPUT);
+  SetConsoleMode(input, quiet_mode);
+
+  std::wstring line;
+  wchar_t buffer[256];
+  for (;;) {
+    DWORD read = 0;
+    if (!ReadConsoleW(input, buffer, 256, &read, nullptr) || read == 0) break;
+    line.append(buffer, read);
+    if (line.find(L'\n') != std::wstring::npos) break;
+  }
+
+  SetConsoleMode(input, mode);
+  Console::Out().Line();   // перевод строки за пользователя
+
+  // Убираем завершающие символы конца строки.
+  while (!line.empty() && (line.back() == L'\n' || line.back() == L'\r')) {
+    line.pop_back();
+  }
+  *out = line;
+  return true;
+}
+
 void Console::Line(const std::wstring& text) {
   Write(text);
   Write(L"\r\n");

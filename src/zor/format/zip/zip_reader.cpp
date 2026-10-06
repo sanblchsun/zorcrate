@@ -7,6 +7,7 @@
 #include "zor/archive/dos_time.h"
 #include "zor/codec/crc32.h"
 #include "zor/codec/inflate.h"
+#include "zip_crypto.h"
 #include "zip_format.h"
 
 namespace zor::zip {
@@ -25,9 +26,14 @@ struct EntryRecord {
   uint16_t flags = 0;
   uint32_t crc32 = 0;
   bool has_crc = false;
+  uint16_t dos_time = 0;
 
   // Настоящий метод при шифровании WinZip: поле метода занято меткой.
   uint16_t aes_method = method::kStore;
+
+  // Способ шифрования, определённый по флагам и дополнительным полям.
+  enum class Encryption { kNone, kLegacy, kAes } encryption = Encryption::kNone;
+  AesStrength aes_strength = AesStrength::kAes256;
 };
 
 // --------------------------------------------------------------------------
@@ -423,11 +429,24 @@ Result<size_t> ZipReader::ParseCentralEntry(const uint8_t* data,
   record.method = compression;
   record.crc32 = stored_crc;
   record.has_crc = stored_crc != 0 || uncompressed32 == 0;
+  record.dos_time = dos_time;
   record.compressed_size =
       extra.has_zip64_compressed ? extra.zip64_compressed : compressed32;
   record.local_offset =
       extra.has_zip64_offset ? extra.zip64_offset : local_offset32;
   record.aes_method = extra.has_aes ? extra.aes_method : compression;
+
+  // Способ шифрования: метка AES в дополнительном поле надёжнее флага,
+  // потому что при ней поле метода занято и настоящий метод лежит рядом.
+  if (extra.has_aes) {
+    record.encryption = EntryRecord::Encryption::kAes;
+    record.aes_strength = static_cast<AesStrength>(
+        extra.aes_strength >= 1 && extra.aes_strength <= 3
+            ? extra.aes_strength
+            : 3);
+  } else if ((flags & flag::kEncrypted) != 0) {
+    record.encryption = EntryRecord::Encryption::kLegacy;
+  }
 
   Entry& entry = record.entry;
   entry.path = DecodeName(raw_name, flags, extra);
@@ -650,16 +669,15 @@ Status ZipReader::ExtractOneEntry(size_t index, Writer* out,
   const EntryRecord& record = records_[index];
   const Entry& entry = record.entry;
 
-  if (entry.encrypted) {
-    return Fail(Error::kUnsupported,
-                "элемент \"" + entry.path +
-                    "\" зашифрован; шифрование пока не поддерживается");
-  }
-
-  if (!IsMethodSupported(record.method)) {
+  // При шифровании WinZip поле метода занято меткой, а настоящий метод
+  // указан в дополнительном поле.
+  const uint16_t actual_method =
+      record.encryption == EntryRecord::Encryption::kAes ? record.aes_method
+                                                         : record.method;
+  if (!IsMethodSupported(actual_method)) {
     return Fail(Error::kUnsupportedMethod,
                 "элемент \"" + entry.path + "\" сжат методом " +
-                    MethodName(record.method) +
+                    MethodName(actual_method) +
                     ", который пока не поддерживается");
   }
 
@@ -708,11 +726,96 @@ Status ZipReader::ExtractOneEntry(size_t index, Writer* out,
   };
 
   CountingWriter counter(out, sink, done, total, &tracker_);
-  LimitedReader limited(source_, record.compressed_size);
 
-  if (record.method == method::kStore) {
-    // Без сжатия: объявленные размеры обязаны совпадать.
-    if (record.compressed_size != entry.size) {
+  // Сколько байт данных элемента занимает служебная часть шифрования.
+  uint64_t crypto_overhead = 0;
+  std::unique_ptr<LegacyDecryptor> legacy;
+  std::unique_ptr<AesDecryptor> aes;
+
+  if (record.encryption != EntryRecord::Encryption::kNone) {
+    if (options_.common.password == nullptr) {
+      return Fail(Error::kPasswordRequired,
+                  "элемент \"" + entry.path + "\" зашифрован, нужен пароль");
+    }
+    Result<std::string> password =
+        options_.common.password->RequestPassword(entry.path);
+    if (!password.ok()) return password.status();
+    if (password.value().empty()) {
+      return Fail(Error::kPasswordRequired, "пароль не задан");
+    }
+
+    if (record.encryption == EntryRecord::Encryption::kLegacy) {
+      uint8_t header[LegacyDecryptor::kHeaderSize];
+      ZOR_RETURN_IF_ERROR(source_->ReadExact(header, sizeof(header)));
+      crypto_overhead = sizeof(header);
+
+      // Последний байт заголовка сверяется со старшим байтом контрольной
+      // суммы, а когда размеры вынесены в описатель — со старшим байтом
+      // времени: контрольной суммы в заголовке тогда ещё нет.
+      const uint8_t check =
+          (record.flags & flag::kDataDescriptor) != 0
+              ? static_cast<uint8_t>(record.dos_time >> 8)
+              : static_cast<uint8_t>(record.crc32 >> 24);
+
+      legacy = std::make_unique<LegacyDecryptor>(password.value());
+      ZOR_RETURN_IF_ERROR(legacy->Start(header, check));
+    } else {
+      const size_t salt_size = AesSaltSize(record.aes_strength);
+      std::vector<uint8_t> salt(salt_size);
+      uint8_t password_check[kAesPasswordCheckSize];
+      ZOR_RETURN_IF_ERROR(source_->ReadExact(salt.data(), salt.size()));
+      ZOR_RETURN_IF_ERROR(
+          source_->ReadExact(password_check, sizeof(password_check)));
+      crypto_overhead = salt_size + kAesPasswordCheckSize + kAesAuthCodeSize;
+
+      aes = std::make_unique<AesDecryptor>();
+      ZOR_RETURN_IF_ERROR(aes->Start(password.value(), record.aes_strength,
+                                     salt.data(), password_check));
+    }
+  }
+
+  if (record.compressed_size < crypto_overhead) {
+    return Fail(Error::kBadFormat,
+                "элемент \"" + entry.path +
+                    "\" короче, чем требует его шифрование");
+  }
+
+  // Поток расшифровки оборачивает чтение: распаковщик получает уже
+  // открытые данные и о шифровании не знает.
+  class DecryptingReader : public Reader {
+   public:
+    DecryptingReader(Reader* source, LegacyDecryptor* legacy,
+                     AesDecryptor* aes)
+        : source_(source), legacy_(legacy), aes_(aes) {}
+
+    Result<size_t> Read(void* buffer, size_t size) override {
+      Result<size_t> got = source_->Read(buffer, size);
+      if (!got.ok() || got.value() == 0) return got;
+
+      auto* data = static_cast<uint8_t*>(buffer);
+      if (legacy_ != nullptr) legacy_->Decrypt(data, got.value());
+      if (aes_ != nullptr) aes_->Decrypt(data, got.value());
+      return got;
+    }
+
+   private:
+    Reader* source_;
+    LegacyDecryptor* legacy_;
+    AesDecryptor* aes_;
+  };
+
+  LimitedReader raw(source_, record.compressed_size - crypto_overhead);
+  DecryptingReader decrypting(&raw, legacy.get(), aes.get());
+
+  // Распаковщик читает либо напрямую, либо через расшифровку.
+  Reader& limited = (record.encryption == EntryRecord::Encryption::kNone)
+                        ? static_cast<Reader&>(raw)
+                        : static_cast<Reader&>(decrypting);
+
+  if (actual_method == method::kStore) {
+    // Без сжатия размеры обязаны совпадать — с поправкой на служебные
+    // байты шифрования, которые входят в сжатый размер.
+    if (record.compressed_size - crypto_overhead != entry.size) {
       return Fail(Error::kBadFormat,
                   "элемент \"" + entry.path +
                       "\" хранится без сжатия, но его размеры не совпадают");
@@ -742,6 +845,14 @@ Status ZipReader::ExtractOneEntry(size_t index, Writer* out,
     if (!stats.ok()) return stats.status();
   }
 
+  // Код целостности AES: единственная настоящая проверка пароля. Двух
+  // байтов в начале хватает лишь на отсев явно неверных.
+  if (aes != nullptr) {
+    uint8_t stored_code[kAesAuthCodeSize];
+    ZOR_RETURN_IF_ERROR(source_->ReadExact(stored_code, sizeof(stored_code)));
+    ZOR_RETURN_IF_ERROR(aes->Verify(stored_code));
+  }
+
   if (counter.written() != entry.size) {
     return Fail(Error::kBadFormat,
                 "элемент \"" + entry.path + "\": распаковано " +
@@ -750,7 +861,12 @@ Status ZipReader::ExtractOneEntry(size_t index, Writer* out,
                     std::to_string(entry.size));
   }
 
-  if (record.has_crc && counter.crc() != record.crc32) {
+  // При шифровании WinZip контрольная сумма может быть нулевой: её роль
+  // выполняет код целостности, уже проверенный выше.
+  const bool crc_meaningful =
+      record.has_crc &&
+      !(aes != nullptr && record.crc32 == 0);
+  if (crc_meaningful && counter.crc() != record.crc32) {
     return Fail(Error::kCrcMismatch,
                 "элемент \"" + entry.path +
                     "\" повреждён: контрольная сумма не совпадает");

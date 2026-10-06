@@ -92,7 +92,7 @@ class CrcSink : public zor::ExtractSink {
 int Usage() {
   std::fprintf(stderr,
                "Использование: zor_probe <list|crc|info> <файл-архива> "
-               "[--charset <cp437|cp866|cp1251|cp850|cp852|utf8>]\n");
+               "[--charset <имя>] [--password <пароль>]\n");
   return 2;
 }
 
@@ -110,17 +110,25 @@ bool ParseCharset(const std::string& name, zor::Charset* out) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc != 3 && argc != 5) return Usage();
+  if (argc < 3) return Usage();
 
   const std::string command = argv[1];
   const std::string path = argv[2];
 
   zor::Charset fallback_charset = zor::Charset::kCp437;
-  if (argc == 5) {
-    if (std::string(argv[3]) != "--charset") return Usage();
-    if (!ParseCharset(argv[4], &fallback_charset)) {
-      std::fprintf(stderr, "неизвестная кодировка: %s\n", argv[4]);
-      return 2;
+  std::string password;
+
+  for (int i = 3; i < argc; ++i) {
+    const std::string argument = argv[i];
+    if (argument == "--charset" && i + 1 < argc) {
+      if (!ParseCharset(argv[++i], &fallback_charset)) {
+        std::fprintf(stderr, "неизвестная кодировка: %s\n", argv[i]);
+        return 2;
+      }
+    } else if (argument == "--password" && i + 1 < argc) {
+      password = argv[++i];
+    } else {
+      return Usage();
     }
   }
 
@@ -132,6 +140,9 @@ int main(int argc, char** argv) {
 
   zor::OpenOptions options;
   options.tolerate_errors = false;
+
+  zor::FixedPassword password_source(password);
+  if (!password.empty()) options.password = &password_source;
 
   // Формат определяется по началу данных. Сигнатуры у ZIP может не быть
   // (самораспаковывающийся архив), поэтому он пробуется и как запасной

@@ -7,6 +7,7 @@
 #include "zor/archive/dos_time.h"
 #include "zor/codec/crc32.h"
 #include "zor/codec/deflate.h"
+#include "zip_crypto.h"
 #include "zip_format.h"
 
 namespace zor::zip {
@@ -30,6 +31,12 @@ struct DirectoryEntry {
   // Время UTC для дополнительного поля: метка DOS хранит его без зоны и
   // с точностью две секунды.
   std::optional<int64_t> unix_time;
+
+  // Шифрование: настоящий метод сжатия уходит в дополнительное поле,
+  // а в поле метода записывается метка.
+  bool encrypted = false;
+  AesStrength aes_strength = AesStrength::kAes256;
+  uint16_t real_method = method::kStore;
 };
 
 // Приводит путь к виду, допустимому в архиве.
@@ -79,6 +86,21 @@ std::string BuildZip64ExtraField(uint64_t uncompressed, uint64_t compressed) {
   WriteLe16(reinterpret_cast<uint8_t*>(&field[2]), 16);
   WriteLe64(reinterpret_cast<uint8_t*>(&field[4]), uncompressed);
   WriteLe64(reinterpret_cast<uint8_t*>(&field[12]), compressed);
+  return field;
+}
+
+// Поле с параметрами шифрования WinZip (0x9901).
+std::string BuildAesExtraField(AesStrength strength, uint16_t real_method) {
+  std::string field(11, '\0');
+  WriteLe16(reinterpret_cast<uint8_t*>(&field[0]), extra::kAes);
+  WriteLe16(reinterpret_cast<uint8_t*>(&field[2]), 7);
+  // Версия 2 означает, что контрольная сумма может быть нулевой: её роль
+  // выполняет код целостности.
+  WriteLe16(reinterpret_cast<uint8_t*>(&field[4]), 2);
+  field[6] = 'A';
+  field[7] = 'E';
+  field[8] = static_cast<char>(strength);
+  WriteLe16(reinterpret_cast<uint8_t*>(&field[9]), real_method);
   return field;
 }
 
@@ -253,13 +275,30 @@ Status ZipWriter::Impl::AddEntry(const EntryRequest& request, Reader* content,
 
   const int level = request.level.value_or(options_.level);
   const bool compress = !is_directory && level > 0;
-  entry.method = compress ? method::kDeflate : method::kStore;
+  entry.real_method = compress ? method::kDeflate : method::kStore;
+
+  // Шифруется только содержимое файлов: у каталогов его нет.
+  entry.encrypted = !options_.password.empty() && !is_directory;
+  entry.aes_strength = options_.aes_strength;
+
+  if (entry.encrypted) {
+    // Поле метода занимает метка, настоящий метод уходит в дополнительное
+    // поле — так устроено шифрование WinZip.
+    entry.method = method::kAesEncrypted;
+    entry.flags |= flag::kEncrypted;
+  } else {
+    entry.method = entry.real_method;
+  }
+
   entry.needs_zip64 = options_.force_zip64;
 
   // Заголовок с заполнителями: настоящие размеры станут известны после
   // сжатия, и тогда он будет переписан.
   std::string extra_field;
   if (entry.needs_zip64) extra_field += BuildZip64ExtraField(0, 0);
+  if (entry.encrypted) {
+    extra_field += BuildAesExtraField(entry.aes_strength, entry.real_method);
+  }
   if (entry.unix_time) extra_field += BuildTimeExtraField(*entry.unix_time);
 
   ZOR_RETURN_IF_ERROR(WriteLocalHeader(entry, extra_field));
@@ -269,12 +308,57 @@ Status ZipWriter::Impl::AddEntry(const EntryRequest& request, Reader* content,
     CountingWriter counter(output_);
     Crc32 crc;
 
+    // Поток, шифрующий данные перед записью. Сжатие идёт до шифрования:
+    // зашифрованные данные неотличимы от случайных и не сжимаются.
+    class EncryptingWriter : public Writer {
+     public:
+      EncryptingWriter(Writer* target, AesEncryptor* encryptor)
+          : target_(target), encryptor_(encryptor) {}
+
+      Status Write(const void* buffer, size_t size) override {
+        if (size == 0) return Status::Ok();
+        // Шифрование меняет данные на месте, поэтому работаем с копией.
+        buffer_.assign(static_cast<const uint8_t*>(buffer),
+                       static_cast<const uint8_t*>(buffer) + size);
+        encryptor_->Encrypt(buffer_.data(), buffer_.size());
+        return target_->Write(buffer_.data(), buffer_.size());
+      }
+
+     private:
+      Writer* target_;
+      AesEncryptor* encryptor_;
+      std::vector<uint8_t> buffer_;
+    };
+
+    std::unique_ptr<AesEncryptor> encryptor;
+    std::unique_ptr<EncryptingWriter> encrypting;
+    Writer* sink = &counter;
+
+    if (entry.encrypted) {
+      encryptor = std::make_unique<AesEncryptor>();
+      std::vector<uint8_t> salt;
+      uint8_t password_check[kAesPasswordCheckSize];
+      ZOR_RETURN_IF_ERROR(encryptor->Start(options_.password,
+                                           entry.aes_strength, &salt,
+                                           password_check));
+
+      // Перед данными записываются соль и два байта для быстрой проверки
+      // пароля.
+      ZOR_RETURN_IF_ERROR(counter.Write(salt.data(), salt.size()));
+      ZOR_RETURN_IF_ERROR(
+          counter.Write(password_check, sizeof(password_check)));
+
+      encrypting = std::make_unique<EncryptingWriter>(&counter,
+                                                      encryptor.get());
+      sink = encrypting.get();
+    }
+
     if (compress) {
       DeflateOptions deflate_options;
       deflate_options.level = level;
       deflate_options.wrapper = DeflateWrapper::kRaw;
 
-      Deflater deflater(&counter, deflate_options);
+      Deflater deflater(sink, deflate_options);
       std::vector<uint8_t> buffer(256 * 1024);
 
       if (content != nullptr) {
@@ -301,13 +385,21 @@ Status ZipWriter::Impl::AddEntry(const EntryRequest& request, Reader* content,
           if (got.value() == 0) break;
           crc.Update(buffer.data(), got.value());
           entry.uncompressed_size += got.value();
-          ZOR_RETURN_IF_ERROR(counter.Write(buffer.data(), got.value()));
+          ZOR_RETURN_IF_ERROR(sink->Write(buffer.data(), got.value()));
         }
       } else if (inline_size != 0) {
         crc.Update(inline_data, inline_size);
         entry.uncompressed_size = inline_size;
-        ZOR_RETURN_IF_ERROR(counter.Write(inline_data, inline_size));
+        ZOR_RETURN_IF_ERROR(sink->Write(inline_data, inline_size));
       }
+    }
+
+    // Код целостности дописывается после данных: по нему распаковщик
+    // окончательно определяет, верен ли пароль.
+    if (encryptor != nullptr) {
+      uint8_t auth_code[kAesAuthCodeSize];
+      encryptor->Finish(auth_code);
+      ZOR_RETURN_IF_ERROR(counter.Write(auth_code, sizeof(auth_code)));
     }
 
     entry.compressed_size = counter.written();
@@ -356,6 +448,12 @@ Status ZipWriter::Impl::WriteCentralDirectory() {
       WriteLe64(reinterpret_cast<uint8_t*>(&field[20]), entry.local_offset);
       WriteLe32(reinterpret_cast<uint8_t*>(&field[28]), 0);  // номер тома
       extra_field += field;
+    }
+    // Поле с параметрами шифрования обязано быть и здесь: программы читают
+    // оглавление, а не локальные заголовки, и без него архив выглядит как
+    // несжатый и незашифрованный.
+    if (entry.encrypted) {
+      extra_field += BuildAesExtraField(entry.aes_strength, entry.real_method);
     }
     if (entry.unix_time) {
       extra_field += BuildTimeExtraField(*entry.unix_time);

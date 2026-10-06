@@ -42,6 +42,10 @@ struct Options {
   bool flatten = false;
   bool tolerate_errors = false;
   bool quiet = false;
+
+  std::wstring password;
+  bool ask_password = false;
+  int aes_bits = 256;
 };
 
 // --------------------------------------------------------------------------
@@ -97,6 +101,43 @@ std::wstring Pad(const std::wstring& text, size_t width, bool right = false) {
   return right ? filler + text : text + filler;
 }
 
+// Источник пароля для чтения зашифрованных архивов.
+//
+// Пароль спрашивается при первой надобности и запоминается: в архиве из
+// тысячи зашифрованных файлов спрашивать на каждый недопустимо.
+class CliPasswordProvider : public zor::PasswordProvider {
+ public:
+  CliPasswordProvider(std::wstring known, bool ask)
+      : known_(std::move(known)), ask_(ask) {}
+
+  zor::Result<std::string> RequestPassword(const std::string& entry) override {
+    if (!resolved_.empty()) return resolved_;
+
+    if (!known_.empty()) {
+      resolved_ = zor::win::WideToUtf8(known_);
+      return resolved_;
+    }
+
+    if (!ask_) {
+      return zor::Fail(zor::Error::kPasswordRequired,
+                       "элемент \"" + entry + "\" зашифрован; укажите пароль "
+                       "параметром -p");
+    }
+
+    std::wstring typed;
+    if (!zor::Console::ReadPassword(L"Пароль: ", &typed) || typed.empty()) {
+      return zor::Fail(zor::Error::kPasswordRequired, "пароль не введён");
+    }
+    resolved_ = zor::win::WideToUtf8(typed);
+    return resolved_;
+  }
+
+ private:
+  std::wstring known_;
+  bool ask_;
+  std::string resolved_;
+};
+
 // --------------------------------------------------------------------------
 // Открытие архива
 // --------------------------------------------------------------------------
@@ -108,9 +149,11 @@ std::wstring Pad(const std::wstring& text, size_t width, bool right = false) {
 // содержимое, а ZIP пробуем и последним — его признак находится в конце
 // файла.
 zor::Result<zor::ArchiveReaderPtr> OpenArchive(zor::SeekableReader* source,
-                                              const Options& options) {
+                                              const Options& options,
+                                              zor::PasswordProvider* password) {
   zor::OpenOptions common;
   common.tolerate_errors = options.tolerate_errors;
+  common.password = password;
 
   zor::zip::ZipOpenOptions zip_options;
   zip_options.common = common;
@@ -157,6 +200,10 @@ void PrintUsage() {
   out.Line(L"  --skip            пропускать существующие файлы");
   out.Line(L"  --rename          распаковывать под новым именем");
   out.Line(L"  --flatten         без подкаталогов");
+  out.Line(L"  -p [пароль]       пароль; без значения будет запрошен");
+  out.Line(L"                    скрытым вводом — так он не попадёт");
+  out.Line(L"                    в список процессов и журнал команд");
+  out.Line(L"  --aes 128|192|256 стойкость шифрования при создании");
   out.Line(L"  --tolerate        читать повреждённый архив, насколько можно");
   out.Line(L"  -q                меньше сообщений");
   out.Line();
@@ -166,9 +213,14 @@ void PrintUsage() {
 int CommandList(zor::ArchiveReader* archive, const Options& options) {
   auto& out = zor::Console::Out();
 
+  // Название метода при шифровании длиннее обычного («Deflate + AES-256»),
+  // поэтому колонка расширена: иначе имя файла прилипает к методу.
+  constexpr size_t kMethodWidth = 18;
+
   out.Line(Pad(L"РАЗМЕР", 10, true) + L"  " + Pad(L"СЖАТО", 10, true) +
-           L"  " + Pad(L"ИЗМЕНЁН", 19) + L"  " + Pad(L"МЕТОД", 10) + L"ИМЯ");
-  out.Line(std::wstring(78, L'-'));
+           L"  " + Pad(L"ИЗМЕНЁН", 19) + L"  " + Pad(L"МЕТОД", kMethodWidth) +
+           L"ИМЯ");
+  out.Line(std::wstring(86, L'-'));
 
   uint64_t total_size = 0;
   uint64_t total_packed = 0;
@@ -190,7 +242,8 @@ int CommandList(zor::ArchiveReader* archive, const Options& options) {
     const std::wstring method = zor::win::Utf8ToWide(entry.method);
 
     std::wstring line = Pad(size, 10, true) + L"  " + Pad(packed, 10, true) +
-                        L"  " + Pad(when, 19) + L"  " + Pad(method, 10) + name;
+                        L"  " + Pad(when, 19) + L"  " +
+                        Pad(method, kMethodWidth) + name;
     if (entry.encrypted) line += L"  [зашифрован]";
     if (entry.kind == zor::EntryKind::kSymlink) {
       // Цель ссылки в zip лежит в содержимом элемента, поэтому читается
@@ -202,7 +255,7 @@ int CommandList(zor::ArchiveReader* archive, const Options& options) {
     out.Line(line);
   }
 
-  out.Line(std::wstring(78, L'-'));
+  out.Line(std::wstring(86, L'-'));
 
   const size_t files = archive->EntryCount() - directories;
   std::wstring summary = L"файлов: " + std::to_wstring(files);
@@ -465,6 +518,30 @@ int CommandAdd(const Options& options) {
   zor::zip::WriteOptions write_options;
   write_options.level = options.level;
 
+  // Пароль для нового архива: при -p без значения спрашиваем скрытым
+  // вводом и просим повторить — опечатка в пароле при создании архива
+  // означает безвозвратно недоступные данные.
+  if (options.ask_password && options.password.empty()) {
+    std::wstring first;
+    std::wstring again;
+    if (!zor::Console::ReadPassword(L"Пароль: ", &first) || first.empty()) {
+      zor::Console::Err().Line(L"ошибка: пароль не введён");
+      return 2;
+    }
+    if (!zor::Console::ReadPassword(L"Повторите: ", &again) || first != again) {
+      zor::Console::Err().Line(L"ошибка: пароли не совпадают");
+      return 2;
+    }
+    write_options.password = zor::win::WideToUtf8(first);
+  } else if (!options.password.empty()) {
+    write_options.password = zor::win::WideToUtf8(options.password);
+  }
+
+  write_options.aes_strength =
+      options.aes_bits == 128  ? zor::zip::AesStrength::kAes128
+      : options.aes_bits == 192 ? zor::zip::AesStrength::kAes192
+                                : zor::zip::AesStrength::kAes256;
+
   auto writer = zor::zip::ZipWriter::Create(output.value().get(),
                                             write_options);
   if (!writer.ok()) {
@@ -597,6 +674,9 @@ int CommandAdd(const Options& options) {
       summary += L", исходные данные " + FormatSize(total_bytes);
     }
   }
+  if (!write_options.password.empty()) {
+    summary += L", зашифрован AES-" + std::to_wstring(options.aes_bits);
+  }
   out.Line(summary);
   return 0;
 }
@@ -651,6 +731,25 @@ int wmain(int argc, wchar_t** argv) {
       options.overwrite = zor::win::OverwritePolicy::kSkip;
     } else if (argument == L"--rename") {
       options.overwrite = zor::win::OverwritePolicy::kRename;
+    } else if (argument == L"-p" || argument == L"--password") {
+      // Значение необязательно: без него пароль спрашивается скрытым вводом.
+      if (i + 1 < args.size() && !args[i + 1].empty() &&
+          args[i + 1][0] != L'-') {
+        options.password = args[++i];
+      } else {
+        options.ask_password = true;
+      }
+    } else if (argument == L"--aes") {
+      if (i + 1 >= args.size()) {
+        zor::Console::Err().Line(L"ошибка: --aes требует 128, 192 или 256");
+        return 2;
+      }
+      options.aes_bits = _wtoi(args[++i].c_str());
+      if (options.aes_bits != 128 && options.aes_bits != 192 &&
+          options.aes_bits != 256) {
+        zor::Console::Err().Line(L"ошибка: допустимы 128, 192 или 256");
+        return 2;
+      }
     } else if (argument == L"--flatten") {
       options.flatten = true;
     } else if (argument == L"--tolerate") {
@@ -703,7 +802,8 @@ int wmain(int argc, wchar_t** argv) {
     return 1;
   }
 
-  auto archive = OpenArchive(source.value().get(), options);
+  CliPasswordProvider password_source(options.password, options.ask_password);
+  auto archive = OpenArchive(source.value().get(), options, &password_source);
   if (!archive.ok()) {
     zor::Console::Err().Line(L"ошибка: " +
                              zor::win::Utf8ToWide(archive.status().message()));

@@ -69,6 +69,10 @@ void Crc32::Update(const void* data, size_t size) {
   state_ = crc;
 }
 
+uint32_t Crc32UpdateByte(uint32_t crc, uint8_t value) {
+  return (crc >> 8) ^ GetTable()[0][(crc ^ value) & 0xFF];
+}
+
 uint32_t ComputeCrc32(const void* data, size_t size) {
   Crc32 crc;
   crc.Update(data, size);

@@ -96,6 +96,13 @@ int main(int argc, char** argv) {
       options.force_zip64 = true;
     } else if (argument == "--comment" && i + 1 < argc) {
       options.comment = argv[++i];
+    } else if (argument == "--password" && i + 1 < argc) {
+      options.password = argv[++i];
+    } else if (argument == "--aes" && i + 1 < argc) {
+      const int bits = std::atoi(argv[++i]);
+      options.aes_strength = bits == 128  ? zor::zip::AesStrength::kAes128
+                             : bits == 192 ? zor::zip::AesStrength::kAes192
+                                           : zor::zip::AesStrength::kAes256;
     } else {
       inputs.push_back(argument);
     }

@@ -18,6 +18,7 @@
 #include "zor/archive/entry.h"
 #include "zor/io/stream.h"
 #include "zor/zor_status.h"
+#include "zip_crypto.h"
 
 namespace zor::zip {
 
@@ -30,6 +31,18 @@ struct WriteOptions {
   bool force_zip64 = false;
 
   std::string comment;
+
+  // Пароль. Пустой означает архив без шифрования.
+  //
+  // Шифруется только содержимое файлов: имена, размеры и структура архива
+  // остаются открытыми — так устроен сам формат, и обойти это нельзя.
+  std::string password;
+
+  // Стойкость шифрования. Применяется только при заданном пароле.
+  //
+  // Устаревший способ PKWARE намеренно не поддерживается при записи: он
+  // вскрывается за минуты, и создавать новые такие архивы незачем.
+  AesStrength aes_strength = AesStrength::kAes256;
 };
 
 // Описание добавляемого элемента.

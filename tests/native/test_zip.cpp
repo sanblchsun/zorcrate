@@ -519,7 +519,7 @@ ZOR_TEST(Zip_обнаруживает_несовпадение_контроль�
                    zor::Error::kCrcMismatch);
 }
 
-ZOR_TEST(Zip_зашифрованный_элемент_даёт_понятную_ошибку) {
+ZOR_TEST(Zip_зашифрованный_элемент_без_пароля_даёт_понятную_ошибку) {
   ZipBuilder::Options options;
   options.name = "secret.txt";
   options.content = "зашифровано";
@@ -535,12 +535,15 @@ ZOR_TEST(Zip_зашифрованный_элемент_даёт_понятную
   ZOR_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
 
+  // Сам архив открывается: оглавление в zip не шифруется, и список файлов
+  // виден без пароля.
   ZOR_EXPECT_TRUE(archive.value()->EntryAt(0).encrypted);
 
   zor::MemoryWriter out;
-  // Пока шифрование не реализовано, но выдавать мусор вместо данных нельзя.
+  // А вот содержимое без пароля недоступно, и об этом надо сказать прямо,
+  // а не выдавать мусор.
   ZOR_EXPECT_ERROR(archive.value()->ExtractOne(0, &out),
-                   zor::Error::kUnsupported);
+                   zor::Error::kPasswordRequired);
 }
 
 ZOR_TEST(Zip_неизвестный_метод_даёт_понятную_ошибку) {

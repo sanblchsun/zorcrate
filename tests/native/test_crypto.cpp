@@ -1,0 +1,275 @@
+// Криптографические примитивы проверяются эталонными значениями из
+// стандартов. Для шифрования это единственный приемлемый способ: ошибка
+// здесь не приводит к сбою, а тихо портит данные или ослабляет защиту.
+//
+// Дополнительно реализация сверяется с openssl и python на случайных
+// данных — это делает scripts/verify-crypto.py.
+
+#include "framework.h"
+
+#include <cstring>
+#include <string>
+#include <vector>
+
+#include "zor/crypto/aes.h"
+#include "zor/crypto/sha1.h"
+
+namespace {
+
+std::string ToHex(const uint8_t* data, size_t size) {
+  static const char kDigits[] = "0123456789abcdef";
+  std::string out;
+  out.reserve(size * 2);
+  for (size_t i = 0; i < size; ++i) {
+    out.push_back(kDigits[data[i] >> 4]);
+    out.push_back(kDigits[data[i] & 0x0F]);
+  }
+  return out;
+}
+
+std::vector<uint8_t> FromHex(const std::string& hex) {
+  std::vector<uint8_t> out;
+  out.reserve(hex.size() / 2);
+  for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+    const auto digit = [](char c) -> uint8_t {
+      if (c >= '0' && c <= '9') return static_cast<uint8_t>(c - '0');
+      if (c >= 'a' && c <= 'f') return static_cast<uint8_t>(c - 'a' + 10);
+      return static_cast<uint8_t>(c - 'A' + 10);
+    };
+    out.push_back(static_cast<uint8_t>((digit(hex[i]) << 4) | digit(hex[i + 1])));
+  }
+  return out;
+}
+
+}  // namespace
+
+// --------------------------------------------------------------------------
+// SHA-1: значения из FIPS 180-2
+// --------------------------------------------------------------------------
+
+ZOR_TEST(Sha1_эталонные_значения) {
+  const auto digest_of = [](const std::string& text) {
+    const zor::Sha1::Digest d = zor::Sha1::Compute(text.data(), text.size());
+    return ToHex(d.data(), d.size());
+  };
+
+  ZOR_EXPECT_EQ(digest_of(""),
+                std::string("da39a3ee5e6b4b0d3255bfef95601890afd80709"));
+  ZOR_EXPECT_EQ(digest_of("abc"),
+                std::string("a9993e364706816aba3e25717850c26c9cd0d89d"));
+  ZOR_EXPECT_EQ(
+      digest_of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+      std::string("84983e441c3bd26ebaae4aa1f95129e5e54670f1"));
+}
+
+ZOR_TEST(Sha1_миллион_букв) {
+  // Проверка на длинных данных: здесь проявляются ошибки в подсчёте длины
+  // и в обработке границ блоков.
+  zor::Sha1 hash;
+  const std::string chunk(1000, 'a');
+  for (int i = 0; i < 1000; ++i) hash.Update(chunk.data(), chunk.size());
+  const zor::Sha1::Digest digest = hash.Finish();
+  ZOR_EXPECT_EQ(ToHex(digest.data(), digest.size()),
+                std::string("34aa973cd4c4daa4f61eeb2bdbad27316534016f"));
+}
+
+ZOR_TEST(Sha1_по_частям_равен_целому) {
+  const std::string data(5000, 'x');
+  const zor::Sha1::Digest whole = zor::Sha1::Compute(data.data(), data.size());
+
+  // Разбиение на порции не должно влиять на результат: данные приходят
+  // кусками произвольного размера.
+  for (const size_t chunk : {size_t{1}, size_t{63}, size_t{64}, size_t{65},
+                             size_t{127}, size_t{1000}}) {
+    zor::Sha1 hash;
+    for (size_t offset = 0; offset < data.size(); offset += chunk) {
+      hash.Update(data.data() + offset,
+                  std::min(chunk, data.size() - offset));
+    }
+    const zor::Sha1::Digest partial = hash.Finish();
+    ZOR_EXPECT_TRUE(std::memcmp(whole.data(), partial.data(),
+                                whole.size()) == 0);
+  }
+}
+
+// --------------------------------------------------------------------------
+// HMAC-SHA1: значения из RFC 2202
+// --------------------------------------------------------------------------
+
+ZOR_TEST(HmacSha1_эталонные_значения) {
+  {
+    const std::vector<uint8_t> key(20, 0x0b);
+    const std::string data = "Hi There";
+    const auto mac = zor::HmacSha1::Compute(key.data(), key.size(),
+                                            data.data(), data.size());
+    ZOR_EXPECT_EQ(ToHex(mac.data(), mac.size()),
+                  std::string("b617318655057264e28bc0b6fb378c8ef146be00"));
+  }
+  {
+    const std::string key = "Jefe";
+    const std::string data = "what do ya want for nothing?";
+    const auto mac = zor::HmacSha1::Compute(key.data(), key.size(),
+                                            data.data(), data.size());
+    ZOR_EXPECT_EQ(ToHex(mac.data(), mac.size()),
+                  std::string("effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"));
+  }
+  {
+    // Ключ длиннее блока: должен быть заменён своим хешем.
+    const std::vector<uint8_t> key(80, 0xaa);
+    const std::string data =
+        "Test Using Larger Than Block-Size Key - Hash Key First";
+    const auto mac = zor::HmacSha1::Compute(key.data(), key.size(),
+                                            data.data(), data.size());
+    ZOR_EXPECT_EQ(ToHex(mac.data(), mac.size()),
+                  std::string("aa4ae5e15272d00e95705637ce8a3b55ed402112"));
+  }
+}
+
+// --------------------------------------------------------------------------
+// PBKDF2-HMAC-SHA1: значения из RFC 6070
+// --------------------------------------------------------------------------
+
+ZOR_TEST(Pbkdf2_эталонные_значения) {
+  const auto derive = [](const std::string& password, const std::string& salt,
+                         uint32_t iterations, size_t length) {
+    std::vector<uint8_t> out(length);
+    zor::Pbkdf2HmacSha1(password.data(), password.size(), salt.data(),
+                        salt.size(), iterations, out.data(), out.size());
+    return ToHex(out.data(), out.size());
+  };
+
+  ZOR_EXPECT_EQ(derive("password", "salt", 1, 20),
+                std::string("0c60c80f961f0e71f3a9b524af6012062fe037a6"));
+  ZOR_EXPECT_EQ(derive("password", "salt", 2, 20),
+                std::string("ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957"));
+  ZOR_EXPECT_EQ(derive("password", "salt", 4096, 20),
+                std::string("4b007901b765489abead49d926f721d065a429c1"));
+  // Длина вывода больше размера хеша: собирается из нескольких блоков.
+  ZOR_EXPECT_EQ(
+      derive("passwordPASSWORDpassword",
+             "saltSALTsaltSALTsaltSALTsaltSALTsalt", 4096, 25),
+      std::string("3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038"));
+}
+
+// --------------------------------------------------------------------------
+// AES: значения из FIPS-197
+// --------------------------------------------------------------------------
+
+ZOR_TEST(Aes_эталонные_блоки) {
+  struct Case {
+    const char* key;
+    const char* plain;
+    const char* cipher;
+  };
+
+  // Приложение C стандарта: по одному примеру на каждую длину ключа.
+  const Case cases[] = {
+      {"000102030405060708090a0b0c0d0e0f",
+       "00112233445566778899aabbccddeeff",
+       "69c4e0d86a7b0430d8cdb78070b4c55a"},
+      {"000102030405060708090a0b0c0d0e0f1011121314151617",
+       "00112233445566778899aabbccddeeff",
+       "dda97ca4864cdfe06eaf70a0ec0d7191"},
+      {"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+       "00112233445566778899aabbccddeeff",
+       "8ea2b7ca516745bfeafc49904b496089"},
+  };
+
+  for (const Case& test : cases) {
+    const auto key = FromHex(test.key);
+    const auto plain = FromHex(test.plain);
+
+    zor::Aes aes;
+    ZOR_EXPECT_OK(aes.SetKey(key.data(), key.size()));
+
+    uint8_t output[16] = {};
+    aes.EncryptBlock(plain.data(), output);
+    ZOR_EXPECT_EQ(ToHex(output, sizeof(output)), std::string(test.cipher));
+  }
+}
+
+ZOR_TEST(Aes_отвергает_неверную_длину_ключа) {
+  zor::Aes aes;
+  const std::vector<uint8_t> key(20, 0);
+  ZOR_EXPECT_ERROR(aes.SetKey(key.data(), key.size()),
+                   zor::Error::kInvalidArgument);
+}
+
+ZOR_TEST(AesCtr_эталонный_поток) {
+  // Пример из NIST SP 800-38A, раздел F.5.5: AES-256 в режиме счётчика.
+  const auto key = FromHex(
+      "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4");
+  const auto counter = FromHex("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff");
+  const auto plain = FromHex(
+      "6bc1bee22e409f96e93d7e117393172a"
+      "ae2d8a571e03ac9c9eb76fac45af8e51");
+  const std::string expected =
+      "601ec313775789a5b7a7f504bbf3d228"
+      "f443e3ca4d62b59aca84e990cacaf5c5";
+
+  zor::AesCtr ctr;
+  ZOR_EXPECT_OK(ctr.Init(key.data(), key.size(), counter.data()));
+
+  std::vector<uint8_t> output(plain.size());
+  ctr.Process(plain.data(), output.data(), plain.size());
+  ZOR_EXPECT_EQ(ToHex(output.data(), output.size()), expected);
+}
+
+ZOR_TEST(AesCtr_расшифровка_совпадает_с_шифрованием) {
+  // Свойство режима: обратное преобразование устроено так же, как прямое.
+  const std::vector<uint8_t> key(32, 0x42);
+  const std::vector<uint8_t> counter(16, 0x01);
+
+  std::vector<uint8_t> plain(1000);
+  for (size_t i = 0; i < plain.size(); ++i) {
+    plain[i] = static_cast<uint8_t>(i * 7 + 3);
+  }
+
+  std::vector<uint8_t> encrypted(plain.size());
+  {
+    zor::AesCtr ctr;
+    ZOR_EXPECT_OK(ctr.Init(key.data(), key.size(), counter.data()));
+    ctr.Process(plain.data(), encrypted.data(), plain.size());
+  }
+
+  std::vector<uint8_t> decrypted(plain.size());
+  {
+    zor::AesCtr ctr;
+    ZOR_EXPECT_OK(ctr.Init(key.data(), key.size(), counter.data()));
+    ctr.Process(encrypted.data(), decrypted.data(), encrypted.size());
+  }
+
+  ZOR_EXPECT_TRUE(decrypted == plain);
+  ZOR_EXPECT_FALSE(encrypted == plain);
+}
+
+ZOR_TEST(AesCtr_порции_не_влияют_на_результат) {
+  // Данные приходят кусками произвольного размера, и состояние счётчика
+  // обязано переноситься между вызовами.
+  const std::vector<uint8_t> key(32, 0x7F);
+  const std::vector<uint8_t> counter(16, 0x00);
+
+  std::vector<uint8_t> plain(500);
+  for (size_t i = 0; i < plain.size(); ++i) {
+    plain[i] = static_cast<uint8_t>(i);
+  }
+
+  std::vector<uint8_t> whole(plain.size());
+  {
+    zor::AesCtr ctr;
+    ZOR_EXPECT_OK(ctr.Init(key.data(), key.size(), counter.data()));
+    ctr.Process(plain.data(), whole.data(), plain.size());
+  }
+
+  for (const size_t chunk : {size_t{1}, size_t{7}, size_t{16}, size_t{17},
+                             size_t{100}}) {
+    std::vector<uint8_t> parts(plain.size());
+    zor::AesCtr ctr;
+    ZOR_EXPECT_OK(ctr.Init(key.data(), key.size(), counter.data()));
+    for (size_t offset = 0; offset < plain.size(); offset += chunk) {
+      const size_t take = std::min(chunk, plain.size() - offset);
+      ctr.Process(plain.data() + offset, parts.data() + offset, take);
+    }
+    ZOR_EXPECT_TRUE(parts == whole);
+  }
+}

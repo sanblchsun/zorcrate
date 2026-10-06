@@ -66,6 +66,8 @@ add_library(zor_core STATIC
   src/zor/archive/path.cpp
   src/zor/archive/dos_time.cpp
   src/zor/codec/charset.cpp
+  src/zor/crypto/sha1.cpp
+  src/zor/crypto/aes.cpp
   src/zor/codec/crc32.cpp
   src/zor/codec/bit_reader.cpp
   src/zor/codec/bit_writer.cpp
@@ -78,10 +80,17 @@ add_library(zor_core STATIC
   src/zor/format/tar/tar_reader.cpp
   src/zor/format/zip/zip_reader.cpp
   src/zor/format/zip/zip_writer.cpp
+  src/zor/format/zip/zip_crypto.cpp
 )
 
 target_include_directories(zor_core PUBLIC src)
 target_link_libraries(zor_core PUBLIC zor_options)
+
+if(WIN32)
+  # Системный источник случайных чисел: от его качества зависит стойкость
+  # шифрования, поэтому берётся штатный механизм системы, а не свой.
+  target_link_libraries(zor_core PUBLIC bcrypt)
+endif()
 
 # --------------------------------------------------------------------------
 # Платформенный слой и программа — только Windows
