@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Выполняет команды на тестовой машине Windows через SSH.
+#
+# Адрес и ключ задаются переменными окружения, чтобы не хранить их в
+# репозитории:
+#   ZOR_VM_HOST  — например admin@192.168.1.10
+#   ZOR_VM_KEY   — путь к закрытому ключу
+#
+# Использование:
+#   vm.sh cmd    <команда cmd.exe>
+#   vm.sh ps     <команда PowerShell, вывод в UTF-8>
+#   vm.sh script <локальный .ps1>        выполнить скрипт на машине
+#   vm.sh put    <локальный> <удалённый>
+#   vm.sh get    <удалённый> <локальный>
+#   vm.sh shot   <локальный .png>        снимок экрана сессии пользователя
+#
+# Почему скрипты передаются файлом: символы вне ASCII в командной строке
+# искажаются кодовой страницей cmd.exe, а при передаче файлом байты
+# доходят в целости.
+
+set -euo pipefail
+
+HOST="${ZOR_VM_HOST:-}"
+KEY="${ZOR_VM_KEY:-}"
+
+if [ -z "$HOST" ]; then
+  echo "задайте ZOR_VM_HOST, например: export ZOR_VM_HOST=admin@192.168.1.10" >&2
+  exit 2
+fi
+
+SSH_OPTS=(-o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=10)
+[ -n "$KEY" ] && SSH_OPTS+=(-i "$KEY")
+
+REMOTE_DIR="C:/zortest"
+
+case "${1:-}" in
+  cmd)
+    shift
+    timeout 900 ssh "${SSH_OPTS[@]}" "$HOST" "$*"
+    ;;
+
+  ps)
+    shift
+    # Кодировка вывода задаётся явно: иначе консоль отдаёт однобайтовую
+    # кодовую страницу и текст приходит искажённым.
+    timeout 900 ssh "${SSH_OPTS[@]}" "$HOST" \
+      "powershell -NoProfile -Command \"\$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; $*\""
+    ;;
+
+  script)
+    shift
+    timeout 900 scp "${SSH_OPTS[@]}" "$1" "$HOST:$REMOTE_DIR/run.ps1" >/dev/null
+    timeout 900 ssh "${SSH_OPTS[@]}" "$HOST" \
+      "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\zortest\\run.ps1"
+    ;;
+
+  put)
+    shift
+    timeout 900 scp "${SSH_OPTS[@]}" "$1" "$HOST:$2"
+    ;;
+
+  get)
+    shift
+    timeout 900 scp "${SSH_OPTS[@]}" "$HOST:$1" "$2"
+    ;;
+
+  shot)
+    shift
+    output="${1:-screen.png}"
+    # Снимок делается задачей планировщика в сессии вошедшего пользователя:
+    # у подключения по SSH своего рабочего стола нет, и окна там не видны.
+    # Ключи /ru и /it обязательны — без них задача уходит не в ту сессию.
+    timeout 900 ssh "${SSH_OPTS[@]}" "$HOST" \
+      "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\zortest\\capture.ps1"
+    timeout 900 scp "${SSH_OPTS[@]}" "$HOST:$REMOTE_DIR/screen.png" "$output"
+    echo "снимок сохранён: $output"
+    ;;
+
+  *)
+    echo "использование: vm.sh {cmd|ps|script|put|get|shot} ..." >&2
+    exit 2
+    ;;
+esac

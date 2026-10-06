@@ -581,12 +581,20 @@ int CommandAdd(const Options& options) {
   auto archive_info = zor::win::QueryFileInfo(options.archive);
   std::wstring summary = L"Создан архив: элементов " + std::to_wstring(added);
   if (archive_info.ok()) {
-    summary += L", размер " + FormatSize(archive_info.value().size);
-    if (total_bytes != 0) {
-      const unsigned percent = static_cast<unsigned>(
-          archive_info.value().size * 100 / total_bytes);
+    const uint64_t archive_size = archive_info.value().size;
+    summary += L", размер " + FormatSize(archive_size);
+
+    // Доля от исходного размера показывается только когда она осмысленна.
+    // У горстки мелких файлов служебные структуры формата весят больше
+    // содержимого, и «960% от исходных 68 Б» сбивает с толку, хотя никакой
+    // ошибки нет.
+    if (total_bytes != 0 && archive_size < total_bytes) {
+      const unsigned percent =
+          static_cast<unsigned>(archive_size * 100 / total_bytes);
       summary += L" (" + std::to_wstring(percent) + L"% от исходных " +
                  FormatSize(total_bytes) + L")";
+    } else if (total_bytes != 0) {
+      summary += L", исходные данные " + FormatSize(total_bytes);
     }
   }
   out.Line(summary);

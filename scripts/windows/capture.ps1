@@ -1,0 +1,43 @@
+# Снимает изображение рабочего стола машины.
+#
+# Подключение по SSH работает в сессии без рабочего стола, поэтому окна
+# оттуда не видны и снимок не получится. Задача планировщика с ключами
+# /ru и /it выполняется в сессии вошедшего пользователя — там рабочий
+# стол есть.
+$ErrorActionPreference = "Continue"
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+
+$worker = @'
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+$b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+$bmp.Save("C:\zortest\screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$g.Dispose(); $bmp.Dispose()
+'@
+# Метка порядка байт обязательна: без неё PowerShell читает файл как
+# однобайтовый текст.
+[IO.File]::WriteAllText("C:\zortest\capture_worker.ps1", $worker,
+                        [Text.UTF8Encoding]::new($true))
+
+Remove-Item C:\zortest\screen.png -ErrorAction SilentlyContinue
+
+$user = $env:USERNAME
+schtasks /create /tn ZorCapture /ru $user /it /f /sc once /st 23:59 `
+  /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\zortest\capture_worker.ps1" | Out-Null
+schtasks /run /tn ZorCapture | Out-Null
+
+$waited = 0
+while (-not (Test-Path C:\zortest\screen.png) -and $waited -lt 20) {
+  Start-Sleep -Seconds 1
+  $waited++
+}
+schtasks /delete /tn ZorCapture /f | Out-Null
+
+if (Test-Path C:\zortest\screen.png) {
+  Write-Output ("снимок готов: " + (Get-Item C:\zortest\screen.png).Length + " байт")
+} else {
+  Write-Output "снимок не получен"
+  exit 1
+}
