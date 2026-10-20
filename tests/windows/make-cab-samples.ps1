@@ -26,15 +26,33 @@ Set-Content "$root\src\big.txt" -Value ("Строка для проверки п
 1..20 | ForEach-Object {
   Set-Content ("$root\src\small{0:d2}.txt" -f $_) -Value ("файл $_ " * $_) -Encoding UTF8
 }
+# Настоящий машинный код: только на нём включается преобразование вызовов
+# x86, которым LZX улучшает сжатие исполняемых файлов. На тексте эта ветка
+# распаковщика не работает вовсе и осталась бы непроверенной.
+Copy-Item C:\Windows\System32\notepad.exe "$root\src\notepad.exe" -ErrorAction SilentlyContinue
+Copy-Item C:\zortest\zor.exe "$root\src\zor.exe" -ErrorAction SilentlyContinue
 
-foreach ($method in @("MSZIP", "LZX", "NONE")) {
-  $ddf = "$root\$method.ddf"
+# Размер окна LZX задаётся отдельно и меняет разбивку расстояний: у
+# каждого размера своя таблица позиционных ячеек.
+$variants = @(
+  @{ name = "MSZIP"; type = "MSZIP"; memory = 0 },
+  @{ name = "NONE";  type = "NONE";  memory = 0 },
+  @{ name = "LZX15"; type = "LZX";   memory = 15 },
+  @{ name = "LZX18"; type = "LZX";   memory = 18 },
+  @{ name = "LZX21"; type = "LZX";   memory = 21 }
+)
+
+foreach ($variant in $variants) {
+  $name = $variant.name
+  $method = $variant.type
+  $ddf = "$root\$name.ddf"
   $lines = @(
     ".OPTION EXPLICIT",
-    ".Set CabinetNameTemplate=$method.cab",
+    ".Set CabinetNameTemplate=$name.cab",
     ".Set DiskDirectory1=$root",
     $(if ($method -eq "NONE") { ".Set Compress=OFF" }
       else { ".Set Compress=ON", ".Set CompressionType=$method" }),
+    $(if ($variant.memory -gt 0) { ".Set CompressionMemory=" + $variant.memory }),
     ".Set CabinetFileCountThreshold=0",
     ".Set FolderFileCountThreshold=0",
     ".Set FolderSizeThreshold=0",
@@ -45,10 +63,10 @@ foreach ($method in @("MSZIP", "LZX", "NONE")) {
   Get-ChildItem "$root\src" -File | ForEach-Object { $lines += '"' + $_.FullName + '"' }
   Set-Content $ddf -Value $lines -Encoding ASCII
   & makecab /F $ddf | Out-Null
-  if (Test-Path "$root\$method.cab") {
-    Write-Output ("{0}: {1} байт" -f $method, (Get-Item "$root\$method.cab").Length)
+  if (Test-Path "$root\$name.cab") {
+    Write-Output ("{0}: {1} байт" -f $name, (Get-Item "$root\$name.cab").Length)
   } else {
-    Write-Output ("{0}: не создан" -f $method)
+    Write-Output ("{0}: не создан" -f $name)
   }
 }
 

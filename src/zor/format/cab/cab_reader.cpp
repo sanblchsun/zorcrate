@@ -9,6 +9,7 @@
 #include "zor/archive/limits.h"
 #include "zor/codec/charset.h"
 #include "zor/codec/inflate.h"
+#include "zor/codec/lzx.h"
 
 namespace zor::cab {
 namespace {
@@ -75,6 +76,59 @@ struct FileRecord {
 // Распаковка папки
 // --------------------------------------------------------------------------
 
+// Поток сжатых данных папки, склеенный из блоков.
+//
+// MSZIP устроен так, что каждый блок — самостоятельный поток, а LZX идёт
+// сплошняком через все блоки сразу. Поэтому для него нужен источник,
+// который переходит от блока к блоку, снимая их заголовки.
+class BlockChainReader : public Reader {
+ public:
+  BlockChainReader(SeekableReader* source, const Folder& folder,
+                   uint16_t data_reserve)
+      : source_(source), folder_(folder), data_reserve_(data_reserve),
+        position_(folder.data_offset) {}
+
+  Result<size_t> Read(void* buffer, size_t size) override {
+    auto* out = static_cast<uint8_t*>(buffer);
+    size_t produced = 0;
+
+    while (produced < size) {
+      if (block_left_ == 0) {
+        if (blocks_done_ >= folder_.block_count) break;
+
+        uint8_t header[kDataHeaderSize];
+        ZOR_RETURN_IF_ERROR(
+            source_->ReadExactAt(position_, header, sizeof(header)));
+        position_ += sizeof(header) + data_reserve_;
+
+        block_left_ = ReadLe16(header + 4);
+        last_unpacked_ = ReadLe16(header + 6);
+        ++blocks_done_;
+        if (block_left_ == 0) continue;
+      }
+
+      size_t take = size - produced;
+      if (take > block_left_) take = block_left_;
+      ZOR_RETURN_IF_ERROR(source_->ReadExactAt(position_, out + produced, take));
+      position_ += take;
+      block_left_ -= static_cast<uint16_t>(take);
+      produced += take;
+    }
+    return produced;
+  }
+
+  uint16_t last_unpacked() const { return last_unpacked_; }
+
+ private:
+  SeekableReader* source_;
+  Folder folder_;
+  uint16_t data_reserve_;
+  uint64_t position_;
+  uint16_t blocks_done_ = 0;
+  uint16_t block_left_ = 0;
+  uint16_t last_unpacked_ = 0;
+};
+
 // Папка читается целиком и последовательно: формат не даёт добраться до
 // середины. Данные отдаются порциями по мере распаковки блоков, чтобы в
 // памяти не держать весь поток.
@@ -84,6 +138,10 @@ class FolderStream {
                uint16_t data_reserve)
       : source_(source), folder_(folder), data_reserve_(data_reserve),
         position_(folder.data_offset) {}
+
+  // Готовит распаковщик. Отдельно от конструктора, потому что для LZX
+  // приходится заранее обойти заголовки блоков.
+  Status Prepare();
 
   // Распаковывает следующий блок в buffer. Возвращает 0, когда блоки
   // кончились.
@@ -98,10 +156,60 @@ class FolderStream {
 
   // Хвост предыдущего блока: MSZIP ссылается на него назад.
   std::vector<uint8_t> history_;
+
+  // Для LZX: сплошной поток через все блоки и размеры кадров.
+  std::unique_ptr<BlockChainReader> chain_;
+  std::unique_ptr<LzxDecoder> lzx_;
+  std::vector<uint16_t> frame_sizes_;
 };
+
+Status FolderStream::Prepare() {
+  if ((folder_.compression & kCompressionMask) != kCompressionLzx) {
+    return Status::Ok();
+  }
+
+  // Размер окна записан в старшем байте поля метода.
+  const uint32_t window_bits = (folder_.compression >> 8) & 0x1F;
+  auto decoder = LzxDecoder::Create(window_bits);
+  ZOR_RETURN_IF_ERROR(decoder.status());
+  lzx_ = std::move(decoder.value());
+
+  // Длины кадров известны только из заголовков блоков, а распаковщику
+  // нужно знать заранее, сколько байт просить: последний кадр короче.
+  uint64_t scan = folder_.data_offset;
+  frame_sizes_.reserve(folder_.block_count);
+  for (uint16_t i = 0; i < folder_.block_count; ++i) {
+    uint8_t header[kDataHeaderSize];
+    ZOR_RETURN_IF_ERROR(source_->ReadExactAt(scan, header, sizeof(header)));
+    const uint16_t packed = ReadLe16(header + 4);
+    const uint16_t unpacked = ReadLe16(header + 6);
+    if (unpacked > kMaxBlockSize) {
+      return Fail(Error::kBadFormat, "блок cab длиннее допустимого");
+    }
+    frame_sizes_.push_back(unpacked);
+    scan += kDataHeaderSize + data_reserve_ + packed;
+  }
+
+  chain_ = std::make_unique<BlockChainReader>(source_, folder_, data_reserve_);
+  return Status::Ok();
+}
 
 Result<size_t> FolderStream::NextBlock(std::vector<uint8_t>* buffer) {
   if (blocks_done_ >= folder_.block_count) return size_t{0};
+
+  // LZX читает сплошной поток, а не отдельные блоки: заголовки снимает
+  // склеивающий источник, а распаковщик выдаёт кадры по 32 КБ.
+  if (lzx_ != nullptr) {
+    const size_t frame = frame_sizes_[blocks_done_];
+    ++blocks_done_;
+    if (frame == 0) {
+      return Fail(Error::kUnsupported,
+                  "архив cab продолжается в следующем файле");
+    }
+    buffer->assign(frame, 0);
+    ZOR_RETURN_IF_ERROR(lzx_->DecodeFrame(chain_.get(), buffer->data(), frame));
+    return buffer->size();
+  }
 
   uint8_t header[kDataHeaderSize];
   ZOR_RETURN_IF_ERROR(source_->ReadExactAt(position_, header, sizeof(header)));
@@ -384,6 +492,7 @@ Status CabReader::ExtractFolder(size_t folder_index,
                                 ExtractSink* sink, uint64_t* done,
                                 uint64_t total) {
   FolderStream stream(source_, folders_[folder_index], data_reserve_);
+  ZOR_RETURN_IF_ERROR(stream.Prepare());
 
   std::vector<uint8_t> block;
   uint64_t stream_position = 0;   // сколько распакованного уже прочитано

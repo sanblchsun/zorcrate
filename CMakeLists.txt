@@ -167,6 +167,7 @@ add_library(zor_core STATIC
   src/zor/codec/bit_writer.cpp
   src/zor/codec/huffman_encoder.cpp
   src/zor/codec/inflate.cpp
+  src/zor/codec/lzx.cpp
   src/zor/codec/deflate.cpp
   src/zor/io/file_stream.cpp
   src/zor/archive/limits.cpp
