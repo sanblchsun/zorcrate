@@ -37,6 +37,14 @@ std::string DecodeToUtf8(const std::string& bytes, Charset charset);
 // всё равно записано в UTF-8 — так делают многие программы под Unix.
 bool IsValidUtf8(const std::string& bytes);
 
+// Перевод имён из UTF-16 с младшим байтом вперёд. В таком виде имена хранят
+// 7z и rar: это родная кодировка Windows.
+//
+// Непарный суррогат заменяется знаком замены: такие имена встречаются в
+// архивах, собранных из файловых систем, где проверки не было, и отказ
+// читать архив целиком из-за одного имени был бы несоразмерен.
+std::string Utf16LeToUtf8(const uint8_t* bytes, size_t byte_count);
+
 // Название кодировки для вывода пользователю.
 const char* CharsetName(Charset charset);
 

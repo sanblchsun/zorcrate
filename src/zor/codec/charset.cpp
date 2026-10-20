@@ -124,4 +124,48 @@ const char* CharsetName(Charset charset) {
   return "неизвестная";
 }
 
+
+// --------------------------------------------------------------------------
+
+std::string Utf16LeToUtf8(const uint8_t* bytes, size_t byte_count) {
+  std::string out;
+  out.reserve(byte_count);
+
+  const size_t units = byte_count / 2;
+  for (size_t i = 0; i < units; ++i) {
+    uint32_t code = static_cast<uint32_t>(bytes[i * 2]) |
+                    (static_cast<uint32_t>(bytes[i * 2 + 1]) << 8);
+
+    if (code >= 0xD800 && code <= 0xDBFF && i + 1 < units) {
+      const uint32_t low = static_cast<uint32_t>(bytes[(i + 1) * 2]) |
+                           (static_cast<uint32_t>(bytes[(i + 1) * 2 + 1]) << 8);
+      if (low >= 0xDC00 && low <= 0xDFFF) {
+        code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+        ++i;
+      } else {
+        code = 0xFFFD;
+      }
+    } else if (code >= 0xD800 && code <= 0xDFFF) {
+      code = 0xFFFD;
+    }
+
+    if (code < 0x80) {
+      out.push_back(static_cast<char>(code));
+    } else if (code < 0x800) {
+      out.push_back(static_cast<char>(0xC0 | (code >> 6)));
+      out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    } else if (code < 0x10000) {
+      out.push_back(static_cast<char>(0xE0 | (code >> 12)));
+      out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    } else {
+      out.push_back(static_cast<char>(0xF0 | (code >> 18)));
+      out.push_back(static_cast<char>(0x80 | ((code >> 12) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
+      out.push_back(static_cast<char>(0x80 | (code & 0x3F)));
+    }
+  }
+  return out;
+}
+
 }  // namespace zor

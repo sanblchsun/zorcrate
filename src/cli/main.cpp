@@ -19,6 +19,7 @@
 #include "platform/win/fs.h"
 #include "zor/archive/dos_time.h"
 #include "zor/archive/reader.h"
+#include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/tar/tar_reader.h"
 #include "zor/format/zip/zip_reader.h"
 #include "zor/format/zip/zip_writer.h"
@@ -168,6 +169,9 @@ zor::Result<zor::ArchiveReaderPtr> OpenArchive(zor::SeekableReader* source,
     ZOR_UNUSED_OK(source->Seek(0));
   }
 
+  if (zor::sevenzip::LooksLikeSevenZip(probe, probe_size)) {
+    return zor::sevenzip::Open(source, common);
+  }
   if (zor::zip::LooksLikeZip(probe, probe_size)) {
     return zor::zip::Open(source, zip_options);
   }

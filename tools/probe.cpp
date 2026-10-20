@@ -13,6 +13,7 @@
 #include "zor/archive/path.h"
 #include "zor/archive/reader.h"
 #include "zor/codec/crc32.h"
+#include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/tar/tar_reader.h"
 #include "zor/format/zip/zip_reader.h"
 #include "zor/io/file_stream.h"
@@ -162,7 +163,9 @@ int main(int argc, char** argv) {
   zip_options.common = options;
   zip_options.fallback_charset = fallback_charset;
 
-  if (zor::zip::LooksLikeZip(probe, probe_size)) {
+  if (zor::sevenzip::LooksLikeSevenZip(probe, probe_size)) {
+    archive = zor::sevenzip::Open(source.value().get(), options);
+  } else if (zor::zip::LooksLikeZip(probe, probe_size)) {
     archive = zor::zip::Open(source.value().get(), zip_options);
   } else if (zor::tar::LooksLikeTar(probe, probe_size)) {
     archive = zor::tar::Open(source.value().get(), options);

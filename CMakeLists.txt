@@ -57,6 +57,43 @@ if(ZOR_SANITIZERS AND NOT MSVC AND NOT WIN32)
 endif()
 
 # --------------------------------------------------------------------------
+# Кодеки из LZMA SDK
+# --------------------------------------------------------------------------
+#
+# В репозитории их нет: это чужой код с собственной историей выпусков, он
+# подтягивается scripts/fetch-lzma-sdk.sh. Отношение то же, что и к
+# кросс-компилятору — внешняя часть, которую ставят одной командой.
+#
+# Собираются только распаковщики: сжимать в 7z мы пока не умеем, а лишний
+# код — это лишняя поверхность для ошибок.
+set(ZOR_LZMA_SDK "${CMAKE_CURRENT_SOURCE_DIR}/third_party/lzma-sdk/C")
+
+if(EXISTS "${ZOR_LZMA_SDK}/LzmaDec.c")
+  enable_language(C)
+  add_library(zor_lzma STATIC
+    "${ZOR_LZMA_SDK}/LzmaDec.c"
+    "${ZOR_LZMA_SDK}/Lzma2Dec.c"
+    "${ZOR_LZMA_SDK}/Bra.c"
+    "${ZOR_LZMA_SDK}/Bra86.c"
+    "${ZOR_LZMA_SDK}/BraIA64.c"
+    "${ZOR_LZMA_SDK}/Delta.c"
+    "${ZOR_LZMA_SDK}/CpuArch.c"
+  )
+  target_include_directories(zor_lzma PUBLIC "${ZOR_LZMA_SDK}")
+  # Предупреждения чужого кода чинить нечем: он берётся как есть, а их поток
+  # заглушил бы предупреждения в нашем.
+  if(NOT MSVC)
+    target_compile_options(zor_lzma PRIVATE -w)
+  endif()
+  set(ZOR_HAVE_LZMA ON)
+else()
+  set(ZOR_HAVE_LZMA OFF)
+  message(WARNING
+    "LZMA SDK не найден — 7z собран не будет.\n"
+    "  Поставить: scripts/fetch-lzma-sdk.sh")
+endif()
+
+# --------------------------------------------------------------------------
 # libzor — ядро: форматы архивов, кодеки, безопасность
 # --------------------------------------------------------------------------
 
@@ -85,6 +122,16 @@ add_library(zor_core STATIC
 
 target_include_directories(zor_core PUBLIC src)
 target_link_libraries(zor_core PUBLIC zor_options)
+
+if(ZOR_HAVE_LZMA)
+  target_sources(zor_core PRIVATE
+    src/zor/codec/lzma.cpp
+    src/zor/codec/filter.cpp
+    src/zor/format/sevenzip/sevenzip_reader.cpp
+  )
+  target_link_libraries(zor_core PRIVATE zor_lzma)
+  target_compile_definitions(zor_core PUBLIC ZOR_HAVE_LZMA=1)
+endif()
 
 if(WIN32)
   # Системный источник случайных чисел: от его качества зависит стойкость
@@ -180,6 +227,11 @@ if(ZOR_BUILD_TOOLS)
 
   add_executable(zor_inflate_tool tools/inflate_tool.cpp)
   target_link_libraries(zor_inflate_tool PRIVATE zor_core)
+
+  if(ZOR_HAVE_LZMA)
+    add_executable(zor_lzma_tool tools/lzma_tool.cpp)
+    target_link_libraries(zor_lzma_tool PRIVATE zor_core)
+  endif()
 
   add_executable(zor_deflate_tool tools/deflate_tool.cpp)
   target_link_libraries(zor_deflate_tool PRIVATE zor_core)
