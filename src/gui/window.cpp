@@ -421,6 +421,22 @@ bool MainWindow::Impl::OpenArchive(const std::wstring& path,
   }
 
   if (!opened.ok()) {
+    // У архива с зашифрованным оглавлением пароль спрашивается уже при
+    // открытии. Отказ от ввода — это отмена, а не поломка архива, и окно
+    // с красным значком здесь только пугало бы.
+    if (opened.status().code() == Error::kPasswordRequired) {
+      ForgetPasswordIfRejected(opened.status());
+      UpdateStatus(L"Архив не открыт: пароль не введён");
+      return false;
+    }
+    if (opened.status().code() == Error::kWrongPassword) {
+      ForgetPasswordIfRejected(opened.status());
+      if (report_errors) {
+        ShowError(L"Пароль не подошёл. Откройте архив ещё раз "
+                  L"и введите пароль заново.");
+      }
+      return false;
+    }
     if (report_errors) {
       ShowError(L"Не удалось прочитать архив:\n" +
                 win::Utf8ToWide(opened.status().message()));

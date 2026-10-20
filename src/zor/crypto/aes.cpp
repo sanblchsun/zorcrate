@@ -196,4 +196,122 @@ void AesCtr::Process(const uint8_t* input, uint8_t* output, size_t size) {
   }
 }
 
+
+// --------------------------------------------------------------------------
+// Обратное преобразование
+// --------------------------------------------------------------------------
+
+namespace {
+
+// Обратная таблица замены строится из прямой: так она заведомо ей
+// соответствует, а две сотни чисел, набранные вручную, — хорошее место
+// для опечатки, которую не поймает ни один тест, кроме сверки с эталоном.
+const uint8_t* InverseSBox() {
+  static const auto table = [] {
+    std::array<uint8_t, 256> inverse{};
+    for (unsigned i = 0; i < 256; ++i) {
+      inverse[kSBox[i]] = static_cast<uint8_t>(i);
+    }
+    return inverse;
+  }();
+  return table.data();
+}
+
+// Умножение в поле, заданном стандартом.
+uint8_t Multiply(uint8_t a, uint8_t b) {
+  uint8_t result = 0;
+  while (b != 0) {
+    if ((b & 1) != 0) result ^= a;
+    a = Double(a);
+    b >>= 1;
+  }
+  return result;
+}
+
+}  // namespace
+
+void Aes::DecryptBlock(const uint8_t input[kBlockSize],
+                       uint8_t output[kBlockSize]) const {
+  const uint8_t* inverse_sbox = InverseSBox();
+
+  uint8_t state[16];
+  std::memcpy(state, input, 16);
+
+  const auto add_round_key = [this, &state](unsigned round) {
+    for (unsigned column = 0; column < 4; ++column) {
+      const uint32_t key_word = round_keys_[round * 4 + column];
+      state[column * 4 + 0] ^= static_cast<uint8_t>(key_word >> 24);
+      state[column * 4 + 1] ^= static_cast<uint8_t>(key_word >> 16);
+      state[column * 4 + 2] ^= static_cast<uint8_t>(key_word >> 8);
+      state[column * 4 + 3] ^= static_cast<uint8_t>(key_word);
+    }
+  };
+
+  add_round_key(rounds_);
+
+  for (unsigned round = rounds_; round-- > 0;) {
+    // Обратный сдвиг строк: вправо на номер строки.
+    uint8_t shifted[16];
+    for (unsigned column = 0; column < 4; ++column) {
+      for (unsigned row = 0; row < 4; ++row) {
+        shifted[column * 4 + row] = state[((column + 4 - row) % 4) * 4 + row];
+      }
+    }
+    std::memcpy(state, shifted, 16);
+
+    // Обратная замена байтов.
+    for (unsigned i = 0; i < 16; ++i) state[i] = inverse_sbox[state[i]];
+
+    add_round_key(round);
+
+    // Обратное перемешивание столбцов — во всех раундах, кроме последнего.
+    if (round != 0) {
+      for (unsigned column = 0; column < 4; ++column) {
+        uint8_t* c = state + column * 4;
+        const uint8_t a0 = c[0], a1 = c[1], a2 = c[2], a3 = c[3];
+        c[0] = static_cast<uint8_t>(Multiply(a0, 0x0E) ^ Multiply(a1, 0x0B) ^
+                                    Multiply(a2, 0x0D) ^ Multiply(a3, 0x09));
+        c[1] = static_cast<uint8_t>(Multiply(a0, 0x09) ^ Multiply(a1, 0x0E) ^
+                                    Multiply(a2, 0x0B) ^ Multiply(a3, 0x0D));
+        c[2] = static_cast<uint8_t>(Multiply(a0, 0x0D) ^ Multiply(a1, 0x09) ^
+                                    Multiply(a2, 0x0E) ^ Multiply(a3, 0x0B));
+        c[3] = static_cast<uint8_t>(Multiply(a0, 0x0B) ^ Multiply(a1, 0x0D) ^
+                                    Multiply(a2, 0x09) ^ Multiply(a3, 0x0E));
+      }
+    }
+  }
+
+  std::memcpy(output, state, 16);
+}
+
+// --------------------------------------------------------------------------
+
+Status AesCbcDecryptor::Init(const uint8_t* key, size_t key_size,
+                             const uint8_t iv[Aes::kBlockSize]) {
+  ZOR_RETURN_IF_ERROR(cipher_.SetKey(key, key_size));
+  std::memcpy(previous_.data(), iv, Aes::kBlockSize);
+  return Status::Ok();
+}
+
+Status AesCbcDecryptor::Process(const uint8_t* input, uint8_t* output,
+                                size_t size) {
+  if (size % Aes::kBlockSize != 0) {
+    return Fail(Error::kInvalidArgument,
+                "длина данных для AES-CBC должна быть кратна размеру блока");
+  }
+
+  uint8_t saved[Aes::kBlockSize];
+  for (size_t offset = 0; offset < size; offset += Aes::kBlockSize) {
+    // Исходный зашифрованный блок понадобится следующему, а выход может
+    // указывать на тот же буфер, что и вход.
+    std::memcpy(saved, input + offset, Aes::kBlockSize);
+    cipher_.DecryptBlock(input + offset, output + offset);
+    for (size_t i = 0; i < Aes::kBlockSize; ++i) {
+      output[offset + i] ^= previous_[i];
+    }
+    std::memcpy(previous_.data(), saved, Aes::kBlockSize);
+  }
+  return Status::Ok();
+}
+
 }  // namespace zor

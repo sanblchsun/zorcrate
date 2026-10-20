@@ -58,10 +58,13 @@ def build_corpus(root):
         f.write(bytes((k * 3 // 7) % 256 for k in range(200000)))
 
 
-def reference_listing(archive):
+def reference_listing(archive, password=None):
     """Что об архиве говорит сам 7-Zip: путь, размер, сумма."""
-    result = subprocess.run([SEVEN_ZIP, "l", "-slt", archive],
-                            capture_output=True, text=True)
+    # Ключ -p задаётся всегда: иначе на зашифрованном архиве эталон
+    # спрашивает пароль с клавиатуры и, когда вывод перехвачен, ждёт вечно.
+    result = subprocess.run(
+        [SEVEN_ZIP, "l", "-slt", "-p" + (password or ""), archive],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=600)
     if result.returncode != 0:
         return None
 
@@ -93,10 +96,13 @@ def reference_listing(archive):
     return items
 
 
-def our_listing(probe, archive):
+def our_listing(probe, archive, password=None):
     """Что получилось у нас: суммы считаются по распакованным данным."""
-    result = subprocess.run([probe, "crc", archive],
-                            capture_output=True, text=True)
+    command = [probe, "crc", archive]
+    if password:
+        command += ["--password", password]
+    result = subprocess.run(command, capture_output=True, text=True,
+                            stdin=subprocess.DEVNULL, timeout=600)
     if result.returncode != 0:
         return None, result.stderr.strip()
 
@@ -152,7 +158,14 @@ SUPPORTED = [
 UNSUPPORTED = [
     ("BZip2", ["-m0=BZip2"]),
     ("PPMd", ["-m0=PPMd"]),
-    ("шифрование", ["-ppassword"]),
+]
+
+# Шифрование: пароль только на данные и пароль на всё оглавление.
+ENCRYPTED = [
+    ("шифрование данных", ["-ppassword123"], "password123"),
+    ("шифрование оглавления", ["-ppassword123", "-mhe=on"], "password123"),
+    ("шифрование и LZMA", ["-ppassword123", "-m0=LZMA"], "password123"),
+    ("шифрование без сжатия", ["-ppassword123", "-m0=Copy"], "password123"),
 ]
 
 
@@ -181,7 +194,8 @@ def main():
                 os.remove(archive)
             created = subprocess.run(
                 [SEVEN_ZIP, "a", "-t7z", *options, archive, "."],
-                cwd=corpus, capture_output=True, text=True)
+                cwd=corpus, capture_output=True, text=True,
+                stdin=subprocess.DEVNULL, timeout=600)
             if created.returncode != 0:
                 failures.append(f"{name}: эталон не создал архив")
                 continue
@@ -200,17 +214,62 @@ def main():
             print(f"  {mark}  {name:<28} элементов: {len(reference)}")
 
         print()
+        for name, options, password in ENCRYPTED:
+            archive = os.path.join(work, "secret.7z")
+            if os.path.exists(archive):
+                os.remove(archive)
+            created = subprocess.run(
+                [SEVEN_ZIP, "a", "-t7z", *options, archive, "."],
+                cwd=corpus, capture_output=True, text=True,
+                stdin=subprocess.DEVNULL, timeout=600)
+            if created.returncode != 0:
+                failures.append(f"{name}: эталон не создал архив")
+                continue
+
+            reference = reference_listing(archive, password)
+            ours, error = our_listing(probe, archive, password)
+            if ours is None:
+                failures.append(f"{name}: не прочитан: {error}")
+                print(f"  ПРОВАЛ  {name}")
+                continue
+
+            before = len(failures)
+            compare(name, reference, ours, failures)
+            checked += len(reference)
+            mark = "ок    " if len(failures) == before else "ПРОВАЛ"
+            print(f"  {mark}  {name:<28} элементов: {len(reference)}")
+
+            # Без пароля читаться не должно, а отказ обязан быть внятным.
+            empty, message = our_listing(probe, archive)
+            refused = empty is None or not empty
+            print(f"  {'ок    ' if refused else 'ПРОВАЛ'}  "
+                  f"{name + ', без пароля':<28} отказ")
+            if not refused:
+                failures.append(f"{name}: прочитан без пароля")
+
+            # Неверный пароль обязан отличаться от порчи архива по
+            # сообщению: иначе человек решит, что архив испорчен.
+            wrong, message = our_listing(probe, archive, "nepravilno")
+            explained = wrong is None and "парол" in message.lower()
+            print(f"  {'ок    ' if explained else 'ПРОВАЛ'}  "
+                  f"{name + ', неверный пароль':<28} сказано про пароль")
+            if not explained:
+                failures.append(f"{name}: неверный пароль без внятного ответа")
+
+        print()
         for name, options in UNSUPPORTED:
             archive = os.path.join(work, "unsupported.7z")
             if os.path.exists(archive):
                 os.remove(archive)
             created = subprocess.run(
                 [SEVEN_ZIP, "a", "-t7z", *options, archive, "readme.txt"],
-                cwd=corpus, capture_output=True, text=True)
+                cwd=corpus, capture_output=True, text=True,
+                stdin=subprocess.DEVNULL, timeout=600)
             if created.returncode != 0:
                 continue
             result = subprocess.run([probe, "crc", archive],
-                                    capture_output=True, text=True)
+                                    capture_output=True, text=True,
+                                    stdin=subprocess.DEVNULL, timeout=600)
             # Требование простое: отказ с внятным сообщением, а не выдача
             # мусора под видом данных и не падение.
             message = (result.stderr + result.stdout).lower()

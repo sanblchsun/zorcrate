@@ -145,19 +145,30 @@ $sevenZip = @("C:\Program Files\7-Zip\7z.exe", "C:\Program Files (x86)\7-Zip\7z.
 if ($sevenZip) {
   & $sevenZip a -tzip -mem=ZipCrypto -pparol123 "$root\legacy.zip" `
     readme.txt русский.txt big.bin | Out-Null
+  # Зашифрованный 7z: другой формат, другой вывод ключа, но то же окно
+  # ввода пароля. Эта проверка покрывает весь путь целиком.
+  & $sevenZip a -t7z -pparol123 "$root\aes.7z" `
+    readme.txt русский.txt big.bin | Out-Null
+  # И с зашифрованным оглавлением: там пароль нужен уже при открытии, а не
+  # при распаковке.
+  & $sevenZip a -t7z -pparol123 -mhe=on "$root\hidden.7z" `
+    readme.txt русский.txt big.bin | Out-Null
 }
 
 Note "=== подготовка ==="
 Check "архив с AES-256 создан" (Test-Path "$root\aes.zip")
 if ($sevenZip) {
   Check "архив с ZipCrypto создан сторонним архиватором" (Test-Path "$root\legacy.zip")
+  Check "зашифрованный 7z создан сторонним архиватором" (Test-Path "$root\aes.7z")
+  Check "7z с зашифрованным оглавлением создан" (Test-Path "$root\hidden.7z")
 } else {
   Note "  пропуск  7-Zip не найден, ZipCrypto не проверяется"
 }
 
 # Сверяет распакованное с исходным: совпадение имён ничего не доказывает.
 function ExtractedMatchesSource() {
-  $files = Get-ChildItem "$root\out" -File | Where-Object { $_.Name -ne "archive.zip" }
+  $files = Get-ChildItem "$root\out" -File |
+           Where-Object { $_.BaseName -ne "archive" }
   if ($files.Count -ne $expected.Count) { return $false }
   foreach ($file in $files) {
     if (-not $expected.ContainsKey($file.Name)) { return $false }
@@ -170,7 +181,7 @@ function ExtractedMatchesSource() {
 
 function CountExtracted() {
   return (Get-ChildItem "$root\out" -File |
-          Where-Object { $_.Name -ne "archive.zip" }).Count
+          Where-Object { $_.BaseName -ne "archive" }).Count
 }
 
 # Открывает архив в программе в чистом каталоге и возвращает её окно.
@@ -179,9 +190,10 @@ function StartWithArchive($archive) {
   Start-Sleep -Milliseconds 300
   Remove-Item "$root\out" -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force "$root\out" | Out-Null
-  Copy-Item $archive "$root\out\archive.zip"
+  Copy-Item $archive ("$root\out\archive" + [IO.Path]::GetExtension($archive))
 
-  $process = Start-Process -FilePath $gui -ArgumentList "$root\out\archive.zip" -PassThru
+  $copy = "$root\out\archive" + [IO.Path]::GetExtension($archive)
+  $process = Start-Process -FilePath $gui -ArgumentList $copy -PassThru
   $main = WaitFor { FindByClass "ZorMainWindow" } 20
   Start-Sleep -Milliseconds 700
   return @{ window = $main; process = $process }
@@ -282,12 +294,65 @@ function CheckRetryAfterWrongPassword() {
   StopApp $app
 }
 
+# У архива с зашифрованным оглавлением пароль спрашивается при открытии, а
+# не при распаковке: список файлов без него прочитать нельзя. Поэтому
+# порядок действий другой, и проверять его нужно отдельно.
+function CheckEncryptedHeaders() {
+  Note "=== 7z с зашифрованным оглавлением ==="
+  Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+  Start-Sleep -Milliseconds 300
+  Remove-Item "$root\out" -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -ItemType Directory -Force "$root\out" | Out-Null
+  Copy-Item "$root\hidden.7z" "$root\out\archive.7z"
+
+  $process = Start-Process -FilePath $gui -ArgumentList "$root\out\archive.7z" -PassThru
+
+  # Окна ввода ждём сразу: оно появляется до того, как откроется архив.
+  $ask = WaitFor { FindByTitle "Введите пароль" } 20
+  Check "окно ввода пароля появилось при открытии" ($ask -ne [IntPtr]::Zero)
+  if ($ask -eq [IntPtr]::Zero) {
+    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    return
+  }
+  [void](AnswerPasswordDialog $ask "parol123")
+
+  $main = WaitFor { FindByClass "ZorMainWindow" } 20
+  Check "окно программы открылось" ($main -ne [IntPtr]::Zero)
+  if ($main -eq [IntPtr]::Zero) {
+    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    return
+  }
+  Start-Sleep -Milliseconds 1200
+
+  # Пароль уже известен, поэтому распаковка не должна спрашивать заново.
+  [void][ZorWin]::PostMessageW($main, $WM_COMMAND,
+                               [IntPtr]$IDM_ACTION_EXTRACT, [IntPtr]::Zero)
+  $again = WaitFor { FindByTitle "Введите пароль" } 3
+  Check "при распаковке пароль не спрошен заново" ($again -eq [IntPtr]::Zero)
+  if ($again -ne [IntPtr]::Zero) {
+    [void](AnswerPasswordDialog $again "parol123")
+  }
+
+  $message = DismissMessageBox 60
+  Check "программа сообщила об успехе" ($message -like "*Распаковано файлов: 3*") $message
+  Check "распакованные файлы совпадают с исходными" (ExtractedMatchesSource)
+
+  Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 300
+}
+
 CheckCorrectPassword "AES-256, верный пароль" "$root\aes.zip"
 CheckWrongPassword
 CheckRefusal
 CheckRetryAfterWrongPassword
 if (Test-Path "$root\legacy.zip") {
   CheckCorrectPassword "ZipCrypto, верный пароль" "$root\legacy.zip"
+}
+if (Test-Path "$root\aes.7z") {
+  CheckCorrectPassword "7z с шифрованием, верный пароль" "$root\aes.7z"
+}
+if (Test-Path "$root\hidden.7z") {
+  CheckEncryptedHeaders
 }
 
 Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force

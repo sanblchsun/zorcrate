@@ -168,4 +168,41 @@ std::string Utf16LeToUtf8(const uint8_t* bytes, size_t byte_count) {
   return out;
 }
 
+
+std::vector<uint8_t> Utf8ToUtf16Le(const std::string& text) {
+  std::vector<uint8_t> out;
+  out.reserve(text.size() * 2);
+
+  size_t i = 0;
+  while (i < text.size()) {
+    const auto first = static_cast<uint8_t>(text[i]);
+    uint32_t code = first;
+    size_t extra = 0;
+
+    if (first >= 0xF0) { code = first & 0x07u; extra = 3; }
+    else if (first >= 0xE0) { code = first & 0x0Fu; extra = 2; }
+    else if (first >= 0xC0) { code = first & 0x1Fu; extra = 1; }
+
+    if (i + extra >= text.size()) break;
+    for (size_t k = 1; k <= extra; ++k) {
+      code = (code << 6) | (static_cast<uint8_t>(text[i + k]) & 0x3Fu);
+    }
+    i += extra + 1;
+
+    if (code >= 0x10000) {
+      code -= 0x10000;
+      const uint32_t high = 0xD800 + (code >> 10);
+      const uint32_t low = 0xDC00 + (code & 0x3FF);
+      out.push_back(static_cast<uint8_t>(high));
+      out.push_back(static_cast<uint8_t>(high >> 8));
+      out.push_back(static_cast<uint8_t>(low));
+      out.push_back(static_cast<uint8_t>(low >> 8));
+    } else {
+      out.push_back(static_cast<uint8_t>(code));
+      out.push_back(static_cast<uint8_t>(code >> 8));
+    }
+  }
+  return out;
+}
+
 }  // namespace zor

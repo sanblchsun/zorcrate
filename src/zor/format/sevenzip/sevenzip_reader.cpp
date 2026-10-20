@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include "sevenzip_crypto.h"
 #include "sevenzip_format.h"
 #include "zor/archive/limits.h"
 #include "zor/codec/charset.h"
@@ -173,6 +174,13 @@ struct Folder {
 
   uint64_t first_pack_stream = 0;         // заполняется при разборе
   uint64_t pack_stream_count = 0;
+
+  bool encrypted() const {
+    for (const Coder& coder : coders) {
+      if (coder.method == kMethodAes256Sha256) return true;
+    }
+    return false;
+  }
 
   uint64_t TotalInStreams() const {
     uint64_t total = 0;
@@ -928,9 +936,10 @@ bool IsFilter(uint64_t method, FilterReader::Kind* kind) {
 class FolderDecoder {
  public:
   FolderDecoder(SeekableReader* source, const StreamsInfo& info,
-                const std::vector<uint64_t>& pack_offsets, const Limits& limits)
+                const std::vector<uint64_t>& pack_offsets,
+                const OpenOptions& options)
       : source_(source), info_(info), pack_offsets_(pack_offsets),
-        limits_(limits) {}
+        options_(options) {}
 
   Result<Reader*> Build(size_t folder_index) {
     folder_ = &info_.folders[folder_index];
@@ -1025,7 +1034,8 @@ class FolderDecoder {
                                : LzmaDecoder::Variant::kLzma2;
       auto decoder = LzmaDecoder::Create(
           input.value(), variant, coder.properties.data(),
-          coder.properties.size(), output_size, limits_.max_dictionary_size);
+          coder.properties.size(), output_size,
+          options_.limits.max_dictionary_size);
       ZOR_RETURN_IF_ERROR(decoder.status());
       owned_.push_back(std::move(decoder.value()));
       return owned_.back().get();
@@ -1033,8 +1043,32 @@ class FolderDecoder {
 #endif
 
     if (coder.method == kMethodAes256Sha256) {
-      return Fail(Error::kUnsupportedMethod,
-                  "шифрование 7z пока не поддержано");
+      auto properties = ParseAesProperties(coder.properties.data(),
+                                           coder.properties.size());
+      ZOR_RETURN_IF_ERROR(properties.status());
+
+      if (!password_known_) {
+        if (options_.password == nullptr) {
+          return Fail(Error::kPasswordRequired,
+                      "архив зашифрован, нужен пароль");
+        }
+        auto asked = options_.password->RequestPassword(std::string());
+        ZOR_RETURN_IF_ERROR(asked.status());
+        if (asked.value().empty()) {
+          return Fail(Error::kPasswordRequired, "пароль не задан");
+        }
+        password_ = asked.value();
+        password_known_ = true;
+      }
+
+      auto key = DeriveAesKey(password_, properties.value());
+      ZOR_RETURN_IF_ERROR(key.status());
+
+      auto decrypted =
+          CreateAesReader(input.value(), properties.value(), key.value());
+      ZOR_RETURN_IF_ERROR(decrypted.status());
+      owned_.push_back(std::move(decrypted.value()));
+      return owned_.back().get();
     }
 
     return Fail(Error::kUnsupportedMethod,
@@ -1045,14 +1079,40 @@ class FolderDecoder {
   SeekableReader* source_;
   const StreamsInfo& info_;
   const std::vector<uint64_t>& pack_offsets_;
-  const Limits& limits_;
+  const OpenOptions& options_;
   const Folder* folder_ = nullptr;
   std::vector<std::unique_ptr<Reader>> owned_;
+
+  // Пароль спрашивается один раз на архив: в зашифрованном архиве из
+  // тысячи файлов спрашивать на каждый недопустимо.
+  std::string password_;
+  bool password_known_ = false;
 };
 
 // --------------------------------------------------------------------------
 // Читатель архива
 // --------------------------------------------------------------------------
+
+// В 7z нет проверочного значения пароля: неверный ключ даёт на выходе
+// мусор, который распаковщик видит как повреждённые данные. Отличить одно
+// от другого нельзя, но молчать об этом нельзя тем более — человек решит,
+// что архив испорчен, и не станет пробовать пароль заново.
+Status ExplainEncryptedFailure(const Status& status, bool encrypted) {
+  if (status.ok() || !encrypted) return status;
+
+  switch (status.code()) {
+    case Error::kDataError:
+    case Error::kCrcMismatch:
+    case Error::kUnexpectedEnd:
+    case Error::kUnsupportedMethod:
+      return Fail(Error::kWrongPassword,
+                  "данные не расшифровались — скорее всего, неверный пароль "
+                  "(возможна и порча архива: 7z не хранит признака, по "
+                  "которому их можно различить)");
+    default:
+      return status;
+  }
+}
 
 class SevenZipReader : public ArchiveReader {
  public:
@@ -1157,19 +1217,24 @@ Status SevenZipReader::Load(uint64_t base_offset) {
                     "распакованное оглавление 7z неправдоподобно велико");
       }
 
-      FolderDecoder decoder(source_, header_streams, offsets, options_.limits);
+      FolderDecoder decoder(source_, header_streams, offsets, options_);
       auto stream = decoder.Build(0);
       ZOR_RETURN_IF_ERROR(stream.status());
 
       decoded.resize(static_cast<size_t>(size.value()));
-      ZOR_RETURN_IF_ERROR(stream.value()->ReadExact(decoded.data(),
-                                                    decoded.size()));
-      if (header_streams.folders[0].has_crc &&
+      const bool header_encrypted = header_streams.folders[0].encrypted();
+      info_.encrypted_names = header_encrypted;
+
+      Status unpacked = stream.value()->ReadExact(decoded.data(),
+                                                  decoded.size());
+      if (unpacked.ok() && header_streams.folders[0].has_crc &&
           ComputeCrc32(decoded.data(), decoded.size()) !=
               header_streams.folders[0].crc) {
-        return Fail(Error::kCrcMismatch,
-                    "распакованное оглавление 7z не сошлось по сумме");
+        unpacked = Fail(Error::kCrcMismatch,
+                        "распакованное оглавление 7z не сошлось по сумме");
       }
+      ZOR_RETURN_IF_ERROR(
+          ExplainEncryptedFailure(unpacked, header_encrypted));
       blob.swap(decoded);
     }
   }
@@ -1310,6 +1375,7 @@ Status SevenZipReader::Load(uint64_t base_offset) {
           entry.packed_size = folder_packed;
         }
       }
+      entry.encrypted = streams_.folders[folder].encrypted();
       entry.method = MethodName(
           streams_.folders[folder].coders.back().method);
       for (size_t i = streams_.folders[folder].coders.size(); i-- > 1;) {
@@ -1337,7 +1403,7 @@ Status SevenZipReader::ExtractFolder(size_t folder_index,
                                      const std::vector<size_t>& wanted,
                                      ExtractSink* sink, uint64_t* done,
                                      uint64_t total) {
-  FolderDecoder decoder(source_, streams_, pack_offsets_, options_.limits);
+  FolderDecoder decoder(source_, streams_, pack_offsets_, options_);
   auto stream = decoder.Build(folder_index);
   ZOR_RETURN_IF_ERROR(stream.status());
 
@@ -1402,6 +1468,8 @@ Status SevenZipReader::ExtractFolder(size_t folder_index,
       result = Fail(Error::kCrcMismatch,
                     "контрольная сумма не совпала: " + entry.path);
     }
+    result = ExplainEncryptedFailure(
+        result, streams_.folders[folder_index].encrypted());
 
     if (needed) {
       ZOR_RETURN_IF_ERROR(sink->EndEntry(entry_index, entry, result));

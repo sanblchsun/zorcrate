@@ -14,6 +14,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace zor {
 
@@ -44,6 +45,11 @@ bool IsValidUtf8(const std::string& bytes);
 // архивах, собранных из файловых систем, где проверки не было, и отказ
 // читать архив целиком из-за одного имени был бы несоразмерен.
 std::string Utf16LeToUtf8(const uint8_t* bytes, size_t byte_count);
+
+// Обратный перевод. Нужен не для имён, а для паролей: 7z выводит ключ из
+// пароля, записанного именно в этом виде, и любое другое представление
+// даст другой ключ.
+std::vector<uint8_t> Utf8ToUtf16Le(const std::string& text);
 
 // Название кодировки для вывода пользователю.
 const char* CharsetName(Charset charset);

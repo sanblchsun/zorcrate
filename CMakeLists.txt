@@ -161,6 +161,7 @@ add_library(zor_core STATIC
   src/zor/archive/dos_time.cpp
   src/zor/codec/charset.cpp
   src/zor/crypto/sha1.cpp
+  src/zor/crypto/sha256.cpp
   src/zor/crypto/aes.cpp
   src/zor/codec/crc32.cpp
   src/zor/codec/bit_reader.cpp
@@ -195,6 +196,7 @@ if(ZOR_HAVE_LZMA)
   target_sources(zor_core PRIVATE
     src/zor/codec/lzma.cpp
     src/zor/codec/filter.cpp
+    src/zor/format/sevenzip/sevenzip_crypto.cpp
     src/zor/format/sevenzip/sevenzip_reader.cpp
   )
   target_link_libraries(zor_core PRIVATE zor_lzma)

@@ -58,6 +58,9 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--keep-crashes", default=".",
                         help="куда сохранять образцы, вызвавшие падение")
+    parser.add_argument("--password", default=None,
+                        help="пароль, если образец зашифрован: без него "
+                             "разбор остановится до самого интересного")
     arguments = parser.parse_args()
 
     with open(arguments.sample, "rb") as handle:
@@ -75,9 +78,12 @@ def main():
                 handle.write(data)
 
             for command in ("list", "crc"):
-                completed = subprocess.run(
-                    [arguments.probe, command, case_path],
-                    capture_output=True, timeout=120)
+                call = [arguments.probe, command, case_path]
+                if arguments.password:
+                    call += ["--password", arguments.password]
+                completed = subprocess.run(call, capture_output=True,
+                                           stdin=subprocess.DEVNULL,
+                                           timeout=120)
 
                 if completed.returncode == 0:
                     parsed += 1
