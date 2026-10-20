@@ -3,18 +3,21 @@ Zor Archiver — сведения о сторонних компонентах
 
 Код Zor распространяется по лицензии MIT, см. файл LICENSE.
 
-Zor реализует форматы архивов самостоятельно. На текущем этапе в поставке
-НЕТ сторонних компонентов: весь код в src/ написан авторами Zor.
+Zor реализует форматы архивов самостоятельно: разбор контейнеров zip, 7z и
+tar, собственный deflate, шифрование — всё это код авторов Zor. Сторонними
+взяты алгоритмы сжатия, повторять которые с нуля не имеет смысла, и
+распаковщик RAR, который существует в единственном источнике.
 
-Этот файл перечисляет компоненты, которые будут включены по мере развития
-проекта, вместе с обязательными уведомлениями.
+Этот файл перечисляет такие компоненты вместе с обязательными
+уведомлениями.
 
 
-1. LZMA SDK (планируется)
--------------------------
+1. LZMA SDK
+-----------
 
-Для форматов 7z, xz, lzma и для методов LZMA, LZMA2, PPMd предполагается
-использовать LZMA SDK.
+Распаковщики LZMA и LZMA2 и фильтры (Delta, преобразования переходов) для
+формата 7z взяты из LZMA SDK. Исходники не хранятся в репозитории и
+ставятся scripts/fetch-lzma-sdk.sh.
 
 LZMA SDK написан Игорем Павловым и передан в общественное достояние
 (public domain):
@@ -30,25 +33,24 @@ LZMA SDK написан Игорем Павловым и передан в об�
 здесь приведено из уважения к авторам, а не по требованию лицензии.
 
 
-2. unRAR (планируется)
-----------------------
+2. unRAR
+--------
 
-Для распаковки архивов RAR предполагается использовать исходный код unRAR.
-Все авторские права на RAR и unRAR принадлежат Александру Рошалю.
+Распаковка архивов RAR выполняется исходным кодом unRAR. Все авторские
+права на RAR и unRAR принадлежат Александру Рошалю. Исходники не хранятся
+в репозитории и ставятся scripts/fetch-unrar.sh; полный текст лицензии —
+в licenses/unrar-license.txt.
 
-Лицензия unRAR разрешает такое использование прямо:
+Условие лицензии, которое обязано приводиться дословно:
 
-  "The unRAR sources may be used in any software to handle RAR archives
-   without limitations free of charge, but cannot be used to re-create the
-   RAR compression algorithm, which is proprietary. Distribution of modified
-   unRAR sources in separate form or as a part of other software is
-   permitted, provided that it is clearly stated in the documentation and
-   source comments that the code may not be used to develop a RAR (WinRAR)
-   compatible archiver."
-
-ЯВНОЕ УВЕДОМЛЕНИЕ, ТРЕБУЕМОЕ ЛИЦЕНЗИЕЙ: код, относящийся к обработке RAR,
-не может использоваться для разработки архиватора, совместимого с RAR
-(WinRAR).
+  "UnRAR source code may be used in any software to handle RAR archives
+   without limitations free of charge, but cannot be used to develop RAR
+   (WinRAR) compatible archiver and to re-create RAR compression algorithm,
+   which is proprietary. Distribution of modified UnRAR source code in
+   separate form or as a part of other software is permitted, provided that
+   full text of this paragraph, starting from "UnRAR source code" words, is
+   included in license, or in documentation if license is not available, and
+   in source code comments of resulting package."
 
 Следствие для Zor: архивы RAR поддерживаются ТОЛЬКО ДЛЯ ЧТЕНИЯ —
 распаковка, просмотр, проверка целостности. Создание и изменение архивов
@@ -58,10 +60,12 @@ RAR не реализовано и реализовано не будет.
 3. Кодеки для прочих форматов (планируется)
 -------------------------------------------
 
-Для методов сжатия, не входящих в LZMA SDK, предполагается использовать
-свободные реализации с разрешительными лицензиями:
+Deflate — сжатие и распаковка — написан авторами Zor и сторонних
+компонентов не содержит.
 
-  deflate (zip, gzip)   libdeflate, лицензия MIT
+Для методов, которых пока нет, предполагается использовать свободные
+реализации с разрешительными лицензиями:
+
   bzip2                 bzip2, лицензия BSD
   zstandard             zstd, лицензия BSD
 

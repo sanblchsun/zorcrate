@@ -13,6 +13,7 @@
 #include "zor/archive/path.h"
 #include "zor/archive/reader.h"
 #include "zor/codec/crc32.h"
+#include "zor/format/rar/rar_reader.h"
 #include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/tar/tar_reader.h"
 #include "zor/format/zip/zip_reader.h"
@@ -163,7 +164,10 @@ int main(int argc, char** argv) {
   zip_options.common = options;
   zip_options.fallback_charset = fallback_charset;
 
-  if (zor::sevenzip::LooksLikeSevenZip(probe, probe_size)) {
+  if (zor::rar::LooksLikeRar(probe, probe_size)) {
+    // RAR открывается по пути: распаковщик RARLAB работает с файлом сам.
+    archive = zor::rar::Open(path, options);
+  } else if (zor::sevenzip::LooksLikeSevenZip(probe, probe_size)) {
     archive = zor::sevenzip::Open(source.value().get(), options);
   } else if (zor::zip::LooksLikeZip(probe, probe_size)) {
     archive = zor::zip::Open(source.value().get(), zip_options);

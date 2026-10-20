@@ -19,6 +19,7 @@
 #include "platform/win/fs.h"
 #include "zor/archive/dos_time.h"
 #include "zor/archive/reader.h"
+#include "zor/format/rar/rar_reader.h"
 #include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/tar/tar_reader.h"
 #include "zor/format/zip/zip_reader.h"
@@ -169,6 +170,11 @@ zor::Result<zor::ArchiveReaderPtr> OpenArchive(zor::SeekableReader* source,
     ZOR_UNUSED_OK(source->Seek(0));
   }
 
+  if (zor::rar::LooksLikeRar(probe, probe_size)) {
+    // RAR открывается по пути, а не по потоку: распаковщик RARLAB работает
+    // с файлом сам, и подменить это нашими потоками нельзя.
+    return zor::rar::Open(zor::win::WideToUtf8(options.archive), common);
+  }
   if (zor::sevenzip::LooksLikeSevenZip(probe, probe_size)) {
     return zor::sevenzip::Open(source, common);
   }

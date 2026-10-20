@@ -94,6 +94,63 @@ else()
 endif()
 
 # --------------------------------------------------------------------------
+# Распаковщик RAR
+# --------------------------------------------------------------------------
+#
+# RAR — закрытый формат, и распаковщик к нему существует ровно один:
+# исходники RARLAB. Их лицензия разрешает читать архивы в любой программе,
+# но запрещает использовать этот код для создания RAR-совместимого
+# архиватора. Поэтому Zor архивы RAR только читает.
+#
+# Код подтягивается scripts/fetch-unrar.sh и в репозитории не хранится.
+set(ZOR_UNRAR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unrar")
+
+if(EXISTS "${ZOR_UNRAR}/dll.cpp")
+  set(ZOR_UNRAR_SOURCES
+    rar.cpp strlist.cpp strfn.cpp pathfn.cpp smallfn.cpp global.cpp file.cpp
+    filefn.cpp filcreat.cpp archive.cpp arcread.cpp unicode.cpp system.cpp
+    crypt.cpp crc.cpp rawread.cpp encname.cpp resource.cpp match.cpp
+    timefn.cpp rdwrfn.cpp consio.cpp options.cpp errhnd.cpp rarvm.cpp
+    secpassword.cpp rijndael.cpp getbits.cpp sha1.cpp sha256.cpp blake2s.cpp
+    hash.cpp extinfo.cpp extract.cpp volume.cpp list.cpp find.cpp unpack.cpp
+    headers.cpp threadpool.cpp rs16.cpp cmddata.cpp ui.cpp largepage.cpp
+    filestr.cpp scantree.cpp dll.cpp qopen.cpp
+  )
+  if(WIN32)
+    # Файлы только для Windows: опознание версии системы и «метка
+    # происхождения» (Zone.Identifier) — в makefile для Unix их нет.
+    list(APPEND ZOR_UNRAR_SOURCES isnt.cpp motw.cpp)
+  endif()
+  list(TRANSFORM ZOR_UNRAR_SOURCES PREPEND "${ZOR_UNRAR}/")
+
+  add_library(zor_unrar STATIC ${ZOR_UNRAR_SOURCES})
+  target_include_directories(zor_unrar PUBLIC "${ZOR_UNRAR}")
+  if(MINGW)
+    # Переходник для заголовка, который в mingw-w64 назван в другом регистре.
+    target_include_directories(zor_unrar PRIVATE
+      "${CMAKE_CURRENT_SOURCE_DIR}/cmake/mingw-compat")
+  endif()
+  target_compile_definitions(zor_unrar PUBLIC RARDLL)
+  target_compile_definitions(zor_unrar PRIVATE
+    _FILE_OFFSET_BITS=64 _LARGEFILE_SOURCE)
+  # Чужой код берётся как есть: его предупреждения чинить нечем, а их поток
+  # заглушил бы предупреждения в нашем.
+  if(NOT MSVC)
+    target_compile_options(zor_unrar PRIVATE -w)
+  endif()
+  set_target_properties(zor_unrar PROPERTIES CXX_STANDARD 14)
+  if(WIN32)
+    target_link_libraries(zor_unrar PUBLIC powrprof shlwapi ole32 oleaut32)
+  endif()
+  set(ZOR_HAVE_UNRAR ON)
+else()
+  set(ZOR_HAVE_UNRAR OFF)
+  message(WARNING
+    "Исходники unRAR не найдены — rar собран не будет.\n"
+    "  Поставить: scripts/fetch-unrar.sh")
+endif()
+
+# --------------------------------------------------------------------------
 # libzor — ядро: форматы архивов, кодеки, безопасность
 # --------------------------------------------------------------------------
 
@@ -122,6 +179,14 @@ add_library(zor_core STATIC
 
 target_include_directories(zor_core PUBLIC src)
 target_link_libraries(zor_core PUBLIC zor_options)
+
+if(ZOR_HAVE_UNRAR)
+  target_sources(zor_core PRIVATE
+    src/zor/format/rar/rar_reader.cpp
+  )
+  target_link_libraries(zor_core PRIVATE zor_unrar)
+  target_compile_definitions(zor_core PUBLIC ZOR_HAVE_UNRAR=1)
+endif()
 
 if(ZOR_HAVE_LZMA)
   target_sources(zor_core PRIVATE
