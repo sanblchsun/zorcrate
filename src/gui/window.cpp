@@ -10,6 +10,7 @@
 #include <set>
 
 #include "create_dialog.h"
+#include "password_dialog.h"
 #include "platform/win/disk_sink.h"
 #include "progress_dialog.h"
 #include "platform/win/fs.h"
@@ -132,6 +133,7 @@ class MainWindow::Impl {
   void CreateFromFiles();
   void UpdateStatus(const std::wstring& text);
   void ShowError(const std::wstring& text);
+  void ForgetPasswordIfRejected(const Status& status);
 
   HINSTANCE instance_ = nullptr;
   HWND window_ = nullptr;
@@ -143,6 +145,9 @@ class MainWindow::Impl {
   std::wstring archive_path_;
   SeekableReaderPtr source_;
   ArchiveReaderPtr archive_;
+
+  // Источник пароля живёт дольше читателя: тот хранит указатель на него.
+  std::unique_ptr<GuiPasswordProvider> password_;
 
   // Текущий каталог внутри архива: пустая строка — корень.
   std::string current_directory_;
@@ -382,7 +387,15 @@ bool MainWindow::Impl::OpenArchive(const std::wstring& path,
     ZOR_UNUSED_OK(source.value()->Seek(0));
   }
 
+  // Источник пароля создаётся один раз и в основном потоке: он заводит
+  // окно-посредник, через которое запрос попадает из потока распаковки сюда.
+  if (password_ == nullptr) {
+    password_ = std::make_unique<GuiPasswordProvider>(instance_);
+  }
+
   OpenOptions options;
+  options.password = password_.get();
+
   Result<ArchiveReaderPtr> opened =
       Fail(Error::kNotArchive, "формат не определён");
 
@@ -416,6 +429,7 @@ bool MainWindow::Impl::OpenArchive(const std::wstring& path,
 void MainWindow::Impl::CloseArchive() {
   archive_.reset();
   source_.reset();
+  if (password_ != nullptr) password_->Forget();
   archive_path_.clear();
   current_directory_.clear();
   rows_.clear();
@@ -663,10 +677,20 @@ void MainWindow::Impl::ExtractSelected(bool ask_destination) {
       });
 
   const win::ExtractReport& report = sink.report();
+  ForgetPasswordIfRejected(status);
 
-  if (status.code() == Error::kCancelled) {
+  if (status.code() == Error::kCancelled ||
+      status.code() == Error::kPasswordRequired) {
+    // Отказ от ввода пароля — это тоже отмена, а не ошибка: окно с красным
+    // значком здесь только пугало бы.
     UpdateStatus(L"Распаковка отменена. Готово файлов: " +
                  std::to_wstring(report.files_written));
+    return;
+  }
+
+  if (status.code() == Error::kWrongPassword) {
+    ShowError(L"Пароль не подошёл. Попробуйте распаковать ещё раз "
+              L"и введите пароль заново.");
     return;
   }
 
@@ -951,6 +975,8 @@ void MainWindow::Impl::TestArchive() {
   if (archive_ == nullptr) return;
 
   const Status status = archive_->Test({}, nullptr);
+  ForgetPasswordIfRejected(status);
+
   if (status.ok()) {
     MessageBoxW(window_,
                 (L"Проверено элементов: " +
@@ -958,8 +984,31 @@ void MainWindow::Impl::TestArchive() {
                  L"\nПовреждений не найдено.")
                     .c_str(),
                 kAppTitle, MB_OK | MB_ICONINFORMATION);
-  } else {
-    ShowError(L"Архив повреждён:\n" + win::Utf8ToWide(status.message()));
+    return;
+  }
+
+  if (status.code() == Error::kPasswordRequired) {
+    UpdateStatus(L"Проверка отменена: пароль не введён");
+    return;
+  }
+
+  if (status.code() == Error::kWrongPassword) {
+    ShowError(L"Пароль не подошёл. Проверьте архив ещё раз "
+              L"и введите пароль заново.");
+    return;
+  }
+
+  ShowError(L"Архив повреждён:\n" + win::Utf8ToWide(status.message()));
+}
+
+// Пароль не подошёл или его не дали: забываем запомненный, иначе следующая
+// попытка молча повторила бы тот же неверный пароль, и человек не понял бы,
+// почему окно ввода больше не появляется.
+void MainWindow::Impl::ForgetPasswordIfRejected(const Status& status) {
+  if (password_ == nullptr) return;
+  if (status.code() == Error::kWrongPassword ||
+      status.code() == Error::kPasswordRequired) {
+    password_->Forget();
   }
 }
 

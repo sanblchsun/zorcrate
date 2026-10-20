@@ -30,6 +30,11 @@
 #define IDC_SOURCE_INFO      2007
 #define IDC_AES_BITS         2008
 
+// Диалог ввода пароля при чтении
+#define IDC_ASK_ENTRY        2201
+#define IDC_ASK_PASSWORD     2202
+#define IDC_ASK_SHOW         2203
+
 // Окно хода выполнения
 #define IDC_PROGRESS_BAR     2101
 #define IDC_PROGRESS_FILE    2102
