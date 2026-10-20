@@ -19,6 +19,8 @@
 #include "platform/win/fs.h"
 #include "zor/archive/dos_time.h"
 #include "zor/archive/reader.h"
+#include "zor/format/cab/cab_reader.h"
+#include "zor/format/iso/iso_reader.h"
 #include "zor/format/rar/rar_reader.h"
 #include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/tar/tar_reader.h"
@@ -170,6 +172,14 @@ zor::Result<zor::ArchiveReaderPtr> OpenArchive(zor::SeekableReader* source,
     ZOR_UNUSED_OK(source->Seek(0));
   }
 
+  if (zor::cab::LooksLikeCab(probe, probe_size)) {
+    return zor::cab::Open(source, common);
+  }
+  // Признак образа ISO лежит за 32 КБ от начала, поэтому он проверяется
+  // чтением с перемещением, а не по первым байтам.
+  if (zor::iso::LooksLikeIso(source)) {
+    return zor::iso::Open(source, common);
+  }
   if (zor::rar::LooksLikeRar(probe, probe_size)) {
     // RAR открывается по пути, а не по потоку: распаковщик RARLAB работает
     // с файлом сам, и подменить это нашими потоками нельзя.

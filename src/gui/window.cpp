@@ -17,6 +17,8 @@
 #include "resource.h"
 #include "zor/format/zip/zip_writer.h"
 #include "zor/archive/dos_time.h"
+#include "zor/format/cab/cab_reader.h"
+#include "zor/format/iso/iso_reader.h"
 #include "zor/format/rar/rar_reader.h"
 #include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/tar/tar_reader.h"
@@ -401,7 +403,11 @@ bool MainWindow::Impl::OpenArchive(const std::wstring& path,
   Result<ArchiveReaderPtr> opened =
       Fail(Error::kNotArchive, "формат не определён");
 
-  if (rar::LooksLikeRar(probe, probe_size)) {
+  if (cab::LooksLikeCab(probe, probe_size)) {
+    opened = cab::Open(source.value().get(), options);
+  } else if (iso::LooksLikeIso(source.value().get())) {
+    opened = iso::Open(source.value().get(), options);
+  } else if (rar::LooksLikeRar(probe, probe_size)) {
     // RAR открывается по пути: распаковщик RARLAB работает с файлом сам.
     opened = rar::Open(win::WideToUtf8(path), options);
   } else if (sevenzip::LooksLikeSevenZip(probe, probe_size)) {
@@ -1027,7 +1033,8 @@ void MainWindow::Impl::OnCommand(int id) {
       dialog.lStructSize = sizeof(dialog);
       dialog.hwndOwner = window_;
       dialog.lpstrFilter =
-          L"Архивы\0*.zip;*.7z;*.rar;*.tar;*.jar\0Все файлы\0*.*\0";
+          L"Архивы\0*.zip;*.7z;*.rar;*.tar;*.iso;*.cab;*.jar\0"
+          L"Все файлы\0*.*\0";
       dialog.lpstrFile = path;
       dialog.nMaxFile = MAX_PATH;
       dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;

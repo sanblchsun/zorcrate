@@ -231,6 +231,19 @@ class OutputWindow {
     buffer_.resize(kWindowSize * 2);
   }
 
+  // Заполняет окно данными, которые уже «как бы выданы»: на них можно
+  // ссылаться назад, но наружу они не идут и в контрольные суммы не входят.
+  void Preset(const uint8_t* data, size_t size) {
+    if (size > kWindowSize) {
+      data += size - kWindowSize;
+      size = kWindowSize;
+    }
+    std::memcpy(buffer_.data(), data, size);
+    size_ = size;
+    pending_ = 0;
+    dictionary_ = size;
+  }
+
   // Готовит место под bytes байт, при необходимости отдавая накопленное.
   // Вызывается один раз на шаг распаковки, а не на каждый байт.
   Status Reserve(unsigned bytes) {
@@ -255,7 +268,8 @@ class OutputWindow {
   bool MatchIsValid(unsigned distance) const {
     // Выход за начало данных означает повреждённый поток, а выход за окно —
     // чтение чужой памяти; после сдвига буфера в нём последние 32 КБ.
-    return distance != 0 && static_cast<uint64_t>(distance) <= total_ &&
+    return distance != 0 &&
+           static_cast<uint64_t>(distance) <= total_ + dictionary_ &&
            distance <= size_;
   }
 
@@ -309,6 +323,10 @@ class OutputWindow {
 
   uint64_t total() const { return total_; }
 
+  // Хвост окна: продолжение следующего блока MSZIP ссылается именно на него.
+  const uint8_t* window_data() const { return buffer_.data(); }
+  size_t window_size() const { return size_; }
+
   // Контрольная сумма всех выданных данных: нужна оболочкам zlib и gzip.
   void EnableChecksums(bool crc32, bool adler32) {
     compute_crc32_ = crc32;
@@ -357,8 +375,9 @@ class OutputWindow {
   Writer* output_;
   uint64_t limit_;
   std::vector<uint8_t> buffer_;
-  size_t size_ = 0;      // занято в буфере, включая сохранённое окно
-  size_t pending_ = 0;   // из них ещё не отдано наружу
+  size_t size_ = 0;       // занято в буфере, включая сохранённое окно
+  size_t pending_ = 0;    // из них ещё не отдано наружу
+  size_t dictionary_ = 0; // сколько из окна пришло из начального словаря
   uint64_t total_ = 0;
 
   bool compute_crc32_ = false;
@@ -743,6 +762,9 @@ Result<InflateStats> Inflate(Reader* input, Writer* output,
   }
 
   OutputWindow window(output, options.output_limit);
+  if (options.dictionary != nullptr && options.dictionary_size > 0) {
+    window.Preset(options.dictionary, options.dictionary_size);
+  }
   window.EnableChecksums(options.wrapper == DeflateWrapper::kGzip,
                          options.wrapper == DeflateWrapper::kZlib);
 
