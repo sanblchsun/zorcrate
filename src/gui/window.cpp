@@ -15,6 +15,7 @@
 #include "progress_dialog.h"
 #include "platform/win/fs.h"
 #include "resource.h"
+#include "zor/format/sevenzip/sevenzip_writer.h"
 #include "zor/format/zip/zip_writer.h"
 #include "zor/archive/dos_time.h"
 #include "zor/format/cab/cab_reader.h"
@@ -740,6 +741,15 @@ void MainWindow::Impl::ExtractSelected(bool ask_destination) {
   MessageBoxW(window_, message.c_str(), kAppTitle, MB_OK | MB_ICONINFORMATION);
 }
 
+// Выбран ли формат 7z: судим по расширению имени, как это делает и
+// консольная программа, и сам 7-Zip.
+static bool EndsWith7z(const std::wstring& path) {
+  if (path.size() < 3) return false;
+  const wchar_t* tail = path.c_str() + path.size() - 3;
+  return tail[0] == L'.' && tail[1] == L'7' &&
+         (tail[2] == L'z' || tail[2] == L'Z');
+}
+
 // Собирает всё, что нужно положить в архив, и создаёт его.
 void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
   if (sources.empty()) return;
@@ -754,22 +764,48 @@ void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
     return;
   }
 
-  zip::WriteOptions options;
-  options.level = request.level;
-  if (!request.password.empty()) {
-    options.password = win::WideToUtf8(request.password);
-    options.aes_strength = request.aes_bits == 128
-                               ? zip::AesStrength::kAes128
-                               : (request.aes_bits == 192
-                                      ? zip::AesStrength::kAes192
-                                      : zip::AesStrength::kAes256);
+  // Формат — по расширению имени, которое выбрал человек.
+  const bool make_seven = EndsWith7z(request.archive_path);
+
+  // Шифрование при создании 7z пока не сделано. Создать незашифрованный
+  // архив в ответ на введённый пароль недопустимо: человек считал бы
+  // данные защищёнными.
+  if (make_seven && !request.password.empty()) {
+    ShowError(L"Шифрование при создании архивов 7z пока не поддержано.\n\n"
+              L"Для защищённого архива выберите имя с расширением .zip.");
+    return;
   }
 
-  auto writer = zip::ZipWriter::Create(output.value().get(), options);
-  if (!writer.ok()) {
-    ShowError(L"Не удалось начать запись архива:\n" +
-              win::Utf8ToWide(writer.status().message()));
-    return;
+  ArchiveWriterPtr writer;
+  if (make_seven) {
+    sevenzip::WriteOptions options;
+    options.level = request.level;
+    auto created = sevenzip::SevenZipWriter::Create(output.value().get(),
+                                                    options);
+    if (!created.ok()) {
+      ShowError(L"Не удалось начать запись архива:\n" +
+                win::Utf8ToWide(created.status().message()));
+      return;
+    }
+    writer = std::move(created.value());
+  } else {
+    zip::WriteOptions options;
+    options.level = request.level;
+    if (!request.password.empty()) {
+      options.password = win::WideToUtf8(request.password);
+      options.aes_strength = request.aes_bits == 128
+                                 ? zip::AesStrength::kAes128
+                                 : (request.aes_bits == 192
+                                        ? zip::AesStrength::kAes192
+                                        : zip::AesStrength::kAes256);
+    }
+    auto created = zip::ZipWriter::Create(output.value().get(), options);
+    if (!created.ok()) {
+      ShowError(L"Не удалось начать запись архива:\n" +
+                win::Utf8ToWide(created.status().message()));
+      return;
+    }
+    writer = std::move(created.value());
   }
 
   // Что именно добавляем: для каталога — всё его содержимое.
@@ -847,7 +883,7 @@ void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
 
           report->SetCurrentItem(item.archive_path);
 
-          zip::EntryRequest entry;
+          EntryRequest entry;
           entry.path = item.archive_path;
 
           auto info = win::QueryFileInfo(item.disk_path);
@@ -859,7 +895,7 @@ void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
           Status status = Status::Ok();
           if (item.is_directory) {
             entry.kind = EntryKind::kDirectory;
-            status = writer.value()->AddDirectory(entry);
+            status = writer->AddDirectory(entry);
           } else {
             auto content = win::OpenFileReader(item.disk_path);
             if (!content.ok()) continue;   // файл мог исчезнуть или быть занят
@@ -895,7 +931,7 @@ void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
             total_bytes += size;
 
             CountingReader counting(content.value().get(), report, &done);
-            status = writer.value()->AddFile(entry, &counting);
+            status = writer->AddFile(entry, &counting);
           }
 
           if (!status.ok()) {
@@ -910,13 +946,13 @@ void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
   (void)run_status;
 
   if (failure.empty() && !cancelled) {
-    const Status status = writer.value()->Finish();
+    const Status status = writer->Finish();
     if (!status.ok()) failure = win::Utf8ToWide(status.message());
   }
 
   // Порядок важен: писатель держит указатель на поток, поэтому сначала
   // освобождается он, и только потом закрывается файл.
-  writer.value().reset();
+  writer.reset();
   output.value().reset();
 
   if (cancelled) {

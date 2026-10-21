@@ -13,6 +13,7 @@ add_executable(zor_tests
   native/test_filter.cpp
   native/test_zip.cpp
   native/test_zip_writer.cpp
+  native/test_sevenzip_writer.cpp
   native/test_crypto.cpp
   native/test_zip_crypto.cpp
   native/test_deflate.cpp

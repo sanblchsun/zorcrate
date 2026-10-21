@@ -3,7 +3,7 @@
 //   zor l <архив>                  показать содержимое
 //   zor x <архив> [-o каталог]     распаковать
 //   zor t <архив>                  проверить целостность
-//   zor a <архив> <путь...>        создать архив
+//   zor a <архив> <путь...>        создать архив (zip или 7z по расширению)
 //   zor i <архив>                  сведения об архиве
 
 #include <windows.h>
@@ -23,6 +23,7 @@
 #include "zor/format/iso/iso_reader.h"
 #include "zor/format/rar/rar_reader.h"
 #include "zor/format/sevenzip/sevenzip_reader.h"
+#include "zor/format/sevenzip/sevenzip_writer.h"
 #include "zor/format/tar/tar_reader.h"
 #include "zor/format/zip/zip_reader.h"
 #include "zor/format/zip/zip_writer.h"
@@ -201,6 +202,21 @@ zor::Result<zor::ArchiveReaderPtr> OpenArchive(zor::SeekableReader* source,
 // Команды
 // --------------------------------------------------------------------------
 
+// Сравнение расширения без учёта регистра: «архив.7Z» — тоже 7z.
+bool EndsWithIgnoringCase(const std::wstring& text,
+                          const std::wstring& suffix) {
+  if (text.size() < suffix.size()) return false;
+  const size_t offset = text.size() - suffix.size();
+  for (size_t i = 0; i < suffix.size(); ++i) {
+    wchar_t a = text[offset + i];
+    wchar_t b = suffix[i];
+    if (a >= L'A' && a <= L'Z') a = static_cast<wchar_t>(a - L'A' + L'a');
+    if (b >= L'A' && b <= L'Z') b = static_cast<wchar_t>(b - L'A' + L'a');
+    if (a != b) return false;
+  }
+  return true;
+}
+
 void PrintUsage() {
   auto& out = zor::Console::Out();
   out.Line(L"Zor " + std::wstring(kVersion) + L" — архиватор для Windows");
@@ -208,7 +224,7 @@ void PrintUsage() {
   out.Line(L"  zor l <архив>                  показать содержимое");
   out.Line(L"  zor x <архив> [-o каталог]     распаковать");
   out.Line(L"  zor t <архив>                  проверить целостность");
-  out.Line(L"  zor a <архив> <путь...>        создать архив");
+  out.Line(L"  zor a <архив> <путь...>        создать архив: zip или 7z");
   out.Line(L"  zor i <архив>                  сведения об архиве");
   out.Line();
   out.Line(L"Параметры:");
@@ -228,7 +244,8 @@ void PrintUsage() {
   out.Line(L"  --tolerate        читать повреждённый архив, насколько можно");
   out.Line(L"  -q                меньше сообщений");
   out.Line();
-  out.Line(L"Поддерживаются zip (чтение и запись) и tar (чтение).");
+  out.Line(L"Создаются zip и 7z — формат по расширению имени архива.");
+  out.Line(L"Читаются также rar, iso, cab и tar.");
 }
 
 int CommandList(zor::ArchiveReader* archive, const Options& options) {
@@ -543,6 +560,21 @@ int CommandAdd(const Options& options) {
   auto& out = zor::Console::Out();
   const auto started = std::chrono::steady_clock::now();
 
+  // Формат выбирается по расширению: так же это делает 7-Zip, и так
+  // привычнее всего.
+  const bool make_seven = EndsWithIgnoringCase(options.archive, L".7z");
+
+  // Шифрование при создании 7z пока не сделано. Проверяем до создания
+  // файла: иначе на диске останется пустой архив от неудачной попытки.
+  // А создать незашифрованный архив в ответ на пароль было бы худшим из
+  // возможных поведений — человек считал бы данные защищёнными.
+  if (make_seven && (options.ask_password || !options.password.empty())) {
+    zor::Console::Err().Line(
+        L"ошибка: шифрование при создании архивов 7z пока не поддержано. "
+        L"Для защищённого архива укажите имя с расширением .zip");
+    return 2;
+  }
+
   auto output = zor::win::CreateSeekableFileWriter(options.archive);
   if (!output.ok()) {
     zor::Console::Err().Line(L"ошибка: " +
@@ -552,6 +584,9 @@ int CommandAdd(const Options& options) {
 
   zor::zip::WriteOptions write_options;
   write_options.level = options.level;
+
+  zor::sevenzip::WriteOptions seven_options;
+  seven_options.level = options.level;
 
   // Пароль для нового архива: при -p без значения спрашиваем скрытым
   // вводом и просим повторить — опечатка в пароле при создании архива
@@ -577,12 +612,25 @@ int CommandAdd(const Options& options) {
       : options.aes_bits == 192 ? zor::zip::AesStrength::kAes192
                                 : zor::zip::AesStrength::kAes256;
 
-  auto writer = zor::zip::ZipWriter::Create(output.value().get(),
-                                            write_options);
-  if (!writer.ok()) {
-    zor::Console::Err().Line(L"ошибка: " +
-                             zor::win::Utf8ToWide(writer.status().message()));
-    return 1;
+  zor::ArchiveWriterPtr writer;
+  if (make_seven) {
+    auto created = zor::sevenzip::SevenZipWriter::Create(output.value().get(),
+                                                         seven_options);
+    if (!created.ok()) {
+      zor::Console::Err().Line(
+          L"ошибка: " + zor::win::Utf8ToWide(created.status().message()));
+      return 1;
+    }
+    writer = std::move(created.value());
+  } else {
+    auto created = zor::zip::ZipWriter::Create(output.value().get(),
+                                               write_options);
+    if (!created.ok()) {
+      zor::Console::Err().Line(
+          L"ошибка: " + zor::win::Utf8ToWide(created.status().message()));
+      return 1;
+    }
+    writer = std::move(created.value());
   }
 
   // Собираем список: для каждого пути либо сам файл, либо всё дерево.
@@ -644,7 +692,7 @@ int CommandAdd(const Options& options) {
   uint64_t total_bytes = 0;
 
   for (const Item& item : items) {
-    zor::zip::EntryRequest request;
+    zor::EntryRequest request;
     request.path = item.archive_path;
 
     auto info = zor::win::QueryFileInfo(item.disk_path);
@@ -657,7 +705,7 @@ int CommandAdd(const Options& options) {
 
     if (item.is_directory) {
       request.kind = zor::EntryKind::kDirectory;
-      status = writer.value()->AddDirectory(request);
+      status = writer->AddDirectory(request);
     } else {
       auto content = zor::win::OpenFileReader(item.disk_path);
       if (!content.ok()) {
@@ -667,7 +715,7 @@ int CommandAdd(const Options& options) {
         continue;
       }
       total_bytes += info.ok() ? info.value().size : 0;
-      status = writer.value()->AddFile(request, content.value().get());
+      status = writer->AddFile(request, content.value().get());
     }
 
     if (!status.ok()) {
@@ -682,7 +730,7 @@ int CommandAdd(const Options& options) {
     }
   }
 
-  const zor::Status status = writer.value()->Finish();
+  const zor::Status status = writer->Finish();
   if (!status.ok()) {
     zor::Console::Err().Line(L"ошибка: " +
                              zor::win::Utf8ToWide(status.message()));

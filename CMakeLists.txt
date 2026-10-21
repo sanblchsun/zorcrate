@@ -77,12 +77,20 @@ if(EXISTS "${ZOR_LZMA_SDK}/LzmaDec.c")
     "${ZOR_LZMA_SDK}/Bra.c"
     "${ZOR_LZMA_SDK}/Bra86.c"
     "${ZOR_LZMA_SDK}/BraIA64.c"
+    "${ZOR_LZMA_SDK}/LzmaEnc.c"
+    "${ZOR_LZMA_SDK}/Lzma2Enc.c"
+    "${ZOR_LZMA_SDK}/LzFind.c"
     "${ZOR_LZMA_SDK}/Delta.c"
     "${ZOR_LZMA_SDK}/Ppmd7.c"
     "${ZOR_LZMA_SDK}/Ppmd7Dec.c"
     "${ZOR_LZMA_SDK}/CpuArch.c"
   )
   target_include_directories(zor_lzma PUBLIC "${ZOR_LZMA_SDK}")
+  # Сборка без потоков исполнения. Сжиматель LZMA2 умеет работать в
+  # несколько потоков, но тогда к сборке добавляются Threads.c и MtCoder.c,
+  # а с ними зависимость от pthread. Выигрыш во времени сжатия нам пока
+  # не нужен настолько, а предсказуемость сборки нужна.
+  target_compile_definitions(zor_lzma PUBLIC Z7_ST=1)
   # Предупреждения чужого кода чинить нечем: он берётся как есть, а их поток
   # заглушил бы предупреждения в нашем.
   if(NOT MSVC)
@@ -200,10 +208,12 @@ if(ZOR_HAVE_LZMA)
   target_sources(zor_core PRIVATE
     src/zor/codec/bcj2.cpp
     src/zor/codec/lzma.cpp
+    src/zor/codec/lzma_encoder.cpp
     src/zor/codec/ppmd.cpp
     src/zor/codec/filter.cpp
     src/zor/format/sevenzip/sevenzip_crypto.cpp
     src/zor/format/sevenzip/sevenzip_reader.cpp
+    src/zor/format/sevenzip/sevenzip_writer.cpp
   )
   target_link_libraries(zor_core PRIVATE zor_lzma)
   target_compile_definitions(zor_core PUBLIC ZOR_HAVE_LZMA=1)
@@ -318,8 +328,8 @@ if(ZOR_BUILD_TOOLS)
   # Обход каталогов опирается на функции POSIX, поэтому утилита собирается
   # только там, где они есть.
   if(NOT WIN32)
-    add_executable(zor_zip_tool tools/zip_tool.cpp)
-    target_link_libraries(zor_zip_tool PRIVATE zor_core)
+    add_executable(zor_archive_tool tools/archive_tool.cpp)
+    target_link_libraries(zor_archive_tool PRIVATE zor_core)
   endif()
 endif()
 

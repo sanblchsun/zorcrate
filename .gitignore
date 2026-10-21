@@ -35,3 +35,4 @@ build-win/
 build-release/
 build-asan/
 toolchain/
+__pycache__/

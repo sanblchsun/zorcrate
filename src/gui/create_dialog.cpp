@@ -112,7 +112,8 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
           OPENFILENAMEW save = {};
           save.lStructSize = sizeof(save);
           save.hwndOwner = dialog;
-          save.lpstrFilter = L"Архив ZIP\0*.zip\0Все файлы\0*.*\0";
+          save.lpstrFilter =
+              L"Архив ZIP\0*.zip\0Архив 7z\0*.7z\0Все файлы\0*.*\0";
           save.lpstrFile = path;
           save.nMaxFile = MAX_PATH;
           save.lpstrDefExt = L"zip";

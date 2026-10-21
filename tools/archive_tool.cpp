@@ -1,6 +1,10 @@
-// zip_tool.cpp — средство разработки: создаёт архив ZIP ядром Zor.
+// archive_tool.cpp — средство разработки: создаёт архив ядром Zor.
 //
-//   zip_tool <архив.zip> [--level N] [--zip64] [--comment ТЕКСТ] <путь...>
+//   archive_tool <архив.zip|архив.7z> [параметры] <путь...>
+//
+// Формат выбирается по расширению. Общие параметры: --level N.
+// Только для zip: --zip64, --comment ТЕКСТ, --password, --aes.
+// Только для 7z: --solid БАЙТ, --no-header-compression.
 //
 // Каталоги обходятся рекурсивно. В поставку не входит.
 
@@ -12,8 +16,10 @@
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <memory>
 #include <vector>
 
+#include "zor/format/sevenzip/sevenzip_writer.h"
 #include "zor/format/zip/zip_writer.h"
 #include "zor/io/file_stream.h"
 
@@ -42,7 +48,11 @@ void Collect(const std::string& disk_path, const std::string& archive_path,
   }
 
   if (S_ISDIR(info.st_mode)) {
-    out->push_back({disk_path, archive_path, true, false});
+    // Корень обхода с пустым именем в архив не кладём: так получается
+    // архив без лишней верхней папки, когда указан «.».
+    if (!archive_path.empty()) {
+      out->push_back({disk_path, archive_path, true, false});
+    }
 
     DIR* dir = opendir(disk_path.c_str());
     if (dir == nullptr) return;
@@ -57,7 +67,8 @@ void Collect(const std::string& disk_path, const std::string& archive_path,
     std::sort(names.begin(), names.end());
 
     for (const std::string& name : names) {
-      Collect(disk_path + "/" + name, archive_path + "/" + name, out);
+      Collect(disk_path + "/" + name,
+              archive_path.empty() ? name : archive_path + "/" + name, out);
     }
     return;
   }
@@ -77,32 +88,45 @@ zor::Timestamp TimestampOf(const struct stat& info) {
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 3) {
+  // Без путей тоже осмысленно: получается пустой архив.
+  if (argc < 2) {
     std::fprintf(stderr,
-                 "Использование: zip_tool <архив.zip> [--level N] [--zip64] "
-                 "[--comment ТЕКСТ] <путь...>\n");
+                 "Использование: archive_tool <архив.zip|архив.7z> "
+                 "[--level N] [--solid БАЙТ] [--zip64] [--comment ТЕКСТ] "
+                 "<путь...>\n");
     return 2;
   }
 
   const std::string archive_path = argv[1];
-  zor::zip::WriteOptions options;
+  zor::zip::WriteOptions zip_options;
+  zor::sevenzip::WriteOptions seven_options;
   std::vector<std::string> inputs;
+
+  const bool make_seven = archive_path.size() > 3 &&
+                          archive_path.compare(archive_path.size() - 3, 3,
+                                               ".7z") == 0;
 
   for (int i = 2; i < argc; ++i) {
     const std::string argument = argv[i];
     if (argument == "--level" && i + 1 < argc) {
-      options.level = std::atoi(argv[++i]);
+      const int level = std::atoi(argv[++i]);
+      zip_options.level = level;
+      seven_options.level = level;
     } else if (argument == "--zip64") {
-      options.force_zip64 = true;
+      zip_options.force_zip64 = true;
     } else if (argument == "--comment" && i + 1 < argc) {
-      options.comment = argv[++i];
+      zip_options.comment = argv[++i];
     } else if (argument == "--password" && i + 1 < argc) {
-      options.password = argv[++i];
+      zip_options.password = argv[++i];
+    } else if (argument == "--solid" && i + 1 < argc) {
+      seven_options.solid_block_size = std::strtoull(argv[++i], nullptr, 10);
+    } else if (argument == "--no-header-compression") {
+      seven_options.compress_header = false;
     } else if (argument == "--aes" && i + 1 < argc) {
       const int bits = std::atoi(argv[++i]);
-      options.aes_strength = bits == 128  ? zor::zip::AesStrength::kAes128
-                             : bits == 192 ? zor::zip::AesStrength::kAes192
-                                           : zor::zip::AesStrength::kAes256;
+      zip_options.aes_strength = bits == 128  ? zor::zip::AesStrength::kAes128
+                                 : bits == 192 ? zor::zip::AesStrength::kAes192
+                                               : zor::zip::AesStrength::kAes256;
     } else {
       inputs.push_back(argument);
     }
@@ -114,10 +138,23 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  auto writer = zor::zip::ZipWriter::Create(output.value().get(), options);
-  if (!writer.ok()) {
-    std::fprintf(stderr, "ошибка: %s\n", writer.status().message().c_str());
-    return 1;
+  zor::ArchiveWriterPtr writer;
+  if (make_seven) {
+    auto created = zor::sevenzip::SevenZipWriter::Create(output.value().get(),
+                                                         seven_options);
+    if (!created.ok()) {
+      std::fprintf(stderr, "ошибка: %s\n", created.status().message().c_str());
+      return 1;
+    }
+    writer = std::move(created.value());
+  } else {
+    auto created = zor::zip::ZipWriter::Create(output.value().get(),
+                                               zip_options);
+    if (!created.ok()) {
+      std::fprintf(stderr, "ошибка: %s\n", created.status().message().c_str());
+      return 1;
+    }
+    writer = std::move(created.value());
   }
 
   std::vector<Item> items;
@@ -126,13 +163,14 @@ int main(int argc, char** argv) {
     std::string base = input;
     while (!base.empty() && base.back() == '/') base.pop_back();
     const size_t slash = base.find_last_of('/');
-    const std::string name =
+    std::string name =
         slash == std::string::npos ? base : base.substr(slash + 1);
+    if (name == ".") name.clear();
     Collect(input, name, &items);
   }
 
   for (const Item& item : items) {
-    zor::zip::EntryRequest request;
+    zor::EntryRequest request;
     request.path = item.archive_path;
 
     struct stat info = {};
@@ -145,7 +183,7 @@ int main(int argc, char** argv) {
 
     if (item.is_directory) {
       request.kind = zor::EntryKind::kDirectory;
-      status = writer.value()->AddDirectory(request);
+      status = writer->AddDirectory(request);
     } else if (item.is_symlink) {
       std::string target(1024, '\0');
       const ssize_t length =
@@ -156,7 +194,7 @@ int main(int argc, char** argv) {
         continue;
       }
       target.resize(static_cast<size_t>(length));
-      status = writer.value()->AddSymlink(request, target);
+      status = writer->AddSymlink(request, target);
     } else {
       auto content = zor::OpenStdioFileReader(item.disk_path);
       if (!content.ok()) {
@@ -165,7 +203,7 @@ int main(int argc, char** argv) {
                      content.status().message().c_str());
         continue;
       }
-      status = writer.value()->AddFile(request, content.value().get());
+      status = writer->AddFile(request, content.value().get());
     }
 
     if (!status.ok()) {
@@ -175,12 +213,12 @@ int main(int argc, char** argv) {
     }
   }
 
-  const zor::Status status = writer.value()->Finish();
+  const zor::Status status = writer->Finish();
   if (!status.ok()) {
     std::fprintf(stderr, "ошибка завершения: %s\n", status.message().c_str());
     return 1;
   }
 
-  std::printf("создано элементов: %zu\n", writer.value()->entry_count());
+  std::printf("создано элементов: %zu\n", writer->entry_count());
   return 0;
 }
