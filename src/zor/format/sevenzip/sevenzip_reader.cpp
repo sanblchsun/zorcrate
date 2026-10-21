@@ -895,9 +895,12 @@ std::string MethodName(uint64_t method) {
     case kMethodLzma:          return "LZMA";
     case kMethodLzma2:         return "LZMA2";
     case kMethodDeflate:       return "Deflate";
+    case kMethodDeflate64:     return "Deflate64";
     case kMethodBzip2:         return "BZip2";
     case kMethodPpmd:          return "PPMd";
     case kMethodDelta:         return "Delta";
+    case kMethodSwap2:         return "Swap2";
+    case kMethodSwap4:         return "Swap4";
     case kMethodBcj2:          return "BCJ2";
     case kMethodBcjX86:
     case kMethodBcjX86New:     return "BCJ";
@@ -949,6 +952,8 @@ bool IsFilter(uint64_t method, FilterReader::Kind* kind) {
     case kMethodIa64:
     case kMethodIa64Old:      *kind = FilterReader::Kind::kIa64; return true;
     case kMethodRiscV:        *kind = FilterReader::Kind::kRiscV; return true;
+    case kMethodSwap2:        *kind = FilterReader::Kind::kSwap2; return true;
+    case kMethodSwap4:        *kind = FilterReader::Kind::kSwap4; return true;
     default:                  return false;
   }
 }
@@ -1070,9 +1075,11 @@ class FolderDecoder {
       return owned_.back().get();
     }
 
-    if (coder.method == kMethodDeflate) {
+    if (coder.method == kMethodDeflate ||
+        coder.method == kMethodDeflate64) {
       InflateOptions options;
       options.wrapper = DeflateWrapper::kRaw;
+      options.deflate64 = coder.method == kMethodDeflate64;
       // Предел вывода заодно страхует от потока, который выдаёт больше
       // объявленного в оглавлении.
       options.output_limit = output_size;
@@ -1247,6 +1254,19 @@ Status SevenZipReader::Load(uint64_t base_offset) {
   }
   if (next_size > (1ull << 32)) {
     return Fail(Error::kLimitExceeded, "оглавление 7z неправдоподобно велико");
+  }
+
+  // Оглавление лежит в конце архива. Если его там нет, причин две, и
+  // человеку надо назвать обе: 7z разбивают на части побайтно, без
+  // отдельных заголовков у частей, поэтому .7z.001 выглядит в точности
+  // как усечённый архив.
+  const uint64_t header_end =
+      base_offset + kSignatureHeaderSize + next_offset + next_size;
+  if (header_end > source_->Size()) {
+    return Fail(Error::kUnsupported,
+                "оглавление 7z лежит за концом файла: либо это часть "
+                "многотомного архива (.001, .002 и так далее) — такие пока "
+                "не поддержаны, — либо файл скачан не до конца");
   }
 
   std::vector<uint8_t> blob(static_cast<size_t>(next_size));

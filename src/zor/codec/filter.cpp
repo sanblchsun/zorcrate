@@ -31,6 +31,27 @@ BranchFunction BranchFor(FilterReader::Kind kind) {
   }
 }
 
+// Перестановка байт внутри групп. Преобразование обратно само себе,
+// поэтому отдельного обратного не нужно.
+void SwapBytes(uint8_t* data, size_t size, size_t group) {
+  for (size_t i = 0; i + group <= size; i += group) {
+    for (size_t low = 0, high = group - 1; low < high; ++low, --high) {
+      const uint8_t keep = data[i + low];
+      data[i + low] = data[i + high];
+      data[i + high] = keep;
+    }
+  }
+}
+
+size_t SwapGroup(FilterReader::Kind kind) {
+  return kind == FilterReader::Kind::kSwap2 ? 2 : 4;
+}
+
+bool IsSwap(FilterReader::Kind kind) {
+  return kind == FilterReader::Kind::kSwap2 ||
+         kind == FilterReader::Kind::kSwap4;
+}
+
 }  // namespace
 
 // --------------------------------------------------------------------------
@@ -79,6 +100,8 @@ Result<std::unique_ptr<FilterReader>> FilterReader::Create(
     }
     state->delta = static_cast<unsigned>(properties[0]) + 1;
     Delta_Init(state->delta_state);
+  } else if (IsSwap(kind)) {
+    // Свойств у перестановки нет: размер группы задан самим методом.
   } else if (kind != Kind::kX86) {
     state->branch = BranchFor(kind);
     if (state->branch == nullptr) {
@@ -128,6 +151,10 @@ Result<size_t> FilterReader::Read(void* buffer, size_t size) {
         Delta_Decode(state->delta_state, state->delta, state->buffer,
                      state->end);
         processed = state->end;
+      } else if (IsSwap(state->kind)) {
+        const size_t group = SwapGroup(state->kind);
+        processed = state->end - state->end % group;
+        SwapBytes(state->buffer, processed, group);
       } else if (state->kind == Kind::kX86) {
         processed = static_cast<size_t>(
             z7_BranchConvSt_X86_Dec(state->buffer, state->end,

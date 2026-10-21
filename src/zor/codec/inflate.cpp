@@ -12,6 +12,9 @@ namespace zor {
 namespace {
 
 constexpr size_t kWindowSize = 32768;      // максимальная дистанция ссылки
+constexpr size_t kWindowSize64 = 65536;    // она же в Deflate64
+constexpr unsigned kMaxMatch = 258;        // самое длинное совпадение
+constexpr unsigned kMaxMatch64 = 65538;    // оно же в Deflate64
 constexpr unsigned kMaxCodeBits = 15;      // предел длины кода Хаффмана
 constexpr unsigned kMaxSymbols = 288;      // литералы, длины и конец блока
 constexpr unsigned kEndOfBlock = 256;
@@ -25,13 +28,18 @@ constexpr uint8_t kLengthExtra[29] = {
     0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2,
     2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
 
-constexpr uint16_t kDistanceBase[30] = {
-    1,    2,    3,    4,    5,    7,     9,     13,    17,   25,
-    33,   49,   65,   97,   129,  193,   257,   385,   513,  769,
-    1025, 1537, 2049, 3073, 4097, 6145,  8193,  12289, 16385, 24577};
-constexpr uint8_t kDistanceExtra[30] = {
+// Кодов расстояния 32, но в обычном deflate последние два недопустимы:
+// они достают дальше, чем окно в 32 КБ. В Deflate64 они как раз и
+// покрывают вторую половину окна.
+constexpr uint16_t kDistanceBase[32] = {
+    1,    2,    3,    4,    5,    7,     9,     13,    17,    25,
+    33,   49,   65,   97,   129,  193,   257,   385,   513,   769,
+    1025, 1537, 2049, 3073, 4097, 6145,  8193,  12289, 16385, 24577,
+    32769, 49153};
+constexpr uint8_t kDistanceExtra[32] = {
     0, 0, 0, 0, 1, 1, 2, 2,  3,  3,  4,  4,  5,  5,  6,
-    6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+    6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+    14, 14};
 
 // Длины кодов для таблицы длин кодов передаются в этом порядке: частые
 // значения идут первыми, чтобы хвост можно было не передавать.
@@ -226,17 +234,22 @@ int HuffmanTable::DecodeSlow(BitReader* bits) const {
 
 class OutputWindow {
  public:
-  OutputWindow(Writer* output, uint64_t limit)
-      : output_(output), limit_(limit) {
-    buffer_.resize(kWindowSize * 2);
+  // window — наибольшая дистанция ссылки, max_match — самое длинное
+  // совпадение. Буфер берётся на два окна плюс совпадение: запас в целое
+  // окно нужен, чтобы сдвиг происходил не на каждом шаге распаковки.
+  OutputWindow(Writer* output, uint64_t limit, size_t window, size_t max_match)
+      : output_(output), limit_(limit), window_(window) {
+    buffer_.resize(window * 2 + max_match);
   }
+
+  size_t max_distance() const { return window_; }
 
   // Заполняет окно данными, которые уже «как бы выданы»: на них можно
   // ссылаться назад, но наружу они не идут и в контрольные суммы не входят.
   void Preset(const uint8_t* data, size_t size) {
-    if (size > kWindowSize) {
-      data += size - kWindowSize;
-      size = kWindowSize;
+    if (size > window_) {
+      data += size - window_;
+      size = window_;
     }
     std::memcpy(buffer_.data(), data, size);
     size_ = size;
@@ -357,8 +370,8 @@ class OutputWindow {
 
   Status Drain() {
     ZOR_RETURN_IF_ERROR(FlushPending());
-    // Оставляем последние 32 КБ — на них могут ссылаться следующие блоки.
-    const size_t keep = std::min(size_, kWindowSize);
+    // Оставляем последнее окно — на него могут ссылаться следующие блоки.
+    const size_t keep = std::min(size_, window_);
     std::memmove(buffer_.data(), &buffer_[size_ - keep], keep);
     size_ = keep;
     return Status::Ok();
@@ -379,6 +392,7 @@ class OutputWindow {
 
   Writer* output_;
   uint64_t limit_;
+  size_t window_;
   std::vector<uint8_t> buffer_;
   size_t size_ = 0;       // занято в буфере, включая сохранённое окно
   size_t pending_ = 0;    // из них ещё не отдано наружу
@@ -417,7 +431,8 @@ Status BuildFixedTables(HuffmanTable* literals, HuffmanTable* distances) {
 // Чтение таблиц блока с динамическими кодами (RFC 1951, 3.2.7)
 // --------------------------------------------------------------------------
 
-Status ReadDynamicTables(BitReader* bits, HuffmanTable* literals,
+Status ReadDynamicTables(BitReader* bits, bool deflate64,
+                         HuffmanTable* literals,
                          HuffmanTable* distances) {
   Result<uint32_t> literal_count = bits->ReadBits(5);
   if (!literal_count.ok()) return literal_count.status();
@@ -430,7 +445,7 @@ Status ReadDynamicTables(BitReader* bits, HuffmanTable* literals,
   const unsigned distances_total = distance_count.value() + 1;
   const unsigned lengths_total = length_count.value() + 4;
 
-  if (literals_total > 286 || distances_total > 30) {
+  if (literals_total > 286 || distances_total > (deflate64 ? 32u : 30u)) {
     return Fail(Error::kDataError,
                 "в заголовке блока указано недопустимое число кодов");
   }
@@ -517,8 +532,8 @@ Status ReadDynamicTables(BitReader* bits, HuffmanTable* literals,
 // живёт в полях, а не в локальных переменных цикла.
 class BlockDecoder {
  public:
-  BlockDecoder(BitReader* bits, OutputWindow* window)
-      : bits_(bits), window_(window) {}
+  BlockDecoder(BitReader* bits, OutputWindow* window, bool deflate64)
+      : bits_(bits), window_(window), deflate64_(deflate64) {}
 
   bool finished() const { return finished_; }
 
@@ -584,7 +599,8 @@ class BlockDecoder {
     if (type.value() == 1) {
       ZOR_RETURN_IF_ERROR(BuildFixedTables(&literals_, &distances_));
     } else {
-      ZOR_RETURN_IF_ERROR(ReadDynamicTables(bits_, &literals_, &distances_));
+      ZOR_RETURN_IF_ERROR(
+          ReadDynamicTables(bits_, deflate64_, &literals_, &distances_));
     }
     phase_ = Phase::kSymbols;
     return Status::Ok();
@@ -630,8 +646,12 @@ class BlockDecoder {
     // битов длины, код дистанции до 15 битов и 13 дополнительных. Набираем
     // их одним вызовом, чтобы внутри шага не проверять поток вовсе.
     constexpr unsigned kBitsPerStep = 48;
-    // Самое длинное совпадение в формате — 258 байт.
-    constexpr unsigned kMaxMatchLength = 258;
+    // В Deflate64 шаг в один набор не влезает: дополнительных битов длины
+    // там до шестнадцати, всего на шаг нужно до шестидесяти, а накопитель
+    // держит 56. Поэтому перед кодом расстояния там делается второй
+    // набор — в обычном deflate его нет.
+    constexpr unsigned kDistanceBits = 29;
+    const unsigned max_match = deflate64_ ? kMaxMatch64 : kMaxMatch;
 
     for (;;) {
       if (window->total() >= until) return Status::Ok();
@@ -639,7 +659,7 @@ class BlockDecoder {
       ZOR_RETURN_IF_ERROR(bits->Ensure(kBitsPerStep));
       // Одного запаса хватает и на литерал, и на любое совпадение, поэтому
       // внутри шага место в окне больше не проверяется.
-      ZOR_RETURN_IF_ERROR(window->Reserve(kMaxMatchLength));
+      ZOR_RETURN_IF_ERROR(window->Reserve(max_match));
 
       const int symbol = literals.Decode(bits);
       if (symbol < 0) {
@@ -671,7 +691,13 @@ class BlockDecoder {
       }
 
       unsigned length = kLengthBase[length_index];
-      const unsigned length_extra = kLengthExtra[length_index];
+      unsigned length_extra = kLengthExtra[length_index];
+      if (deflate64_ && length_index == 28) {
+        // Последний код длины в Deflate64 означает не 258 байт, а число,
+        // записанное следующими шестнадцатью битами.
+        length = 3;
+        length_extra = 16;
+      }
       if (length_extra != 0) {
         if (bits->buffered() < length_extra) {
           return Fail(Error::kUnexpectedEnd,
@@ -681,6 +707,8 @@ class BlockDecoder {
         bits->Drop(length_extra);
       }
 
+      if (deflate64_) ZOR_RETURN_IF_ERROR(bits->Ensure(kDistanceBits));
+
       const int distance_symbol = distances.Decode(bits);
       if (distance_symbol < 0) {
         return bits->buffered() == 0
@@ -689,7 +717,7 @@ class BlockDecoder {
                    : Fail(Error::kDataError,
                           "код дистанции не распознан: данные повреждены");
       }
-      if (distance_symbol >= 30) {
+      if (distance_symbol >= (deflate64_ ? 32 : 30)) {
         return Fail(Error::kDataError,
                     "недопустимый код дистанции: " +
                         std::to_string(distance_symbol));
@@ -706,7 +734,7 @@ class BlockDecoder {
         bits->Drop(distance_extra);
       }
 
-      if (distance > kWindowSize) {
+      if (distance > window->max_distance()) {
         return Fail(Error::kDataError,
                     "дистанция " + std::to_string(distance) +
                         " превышает размер окна");
@@ -729,6 +757,7 @@ class BlockDecoder {
   Phase phase_ = Phase::kHeader;
   bool final_block_ = false;
   bool finished_ = false;
+  bool deflate64_ = false;
   uint32_t stored_left_ = 0;
 
   // Таблицы живут между блоками не ради скорости, а потому что блок может
@@ -844,14 +873,16 @@ Result<InflateStats> Inflate(Reader* input, Writer* output,
       break;
   }
 
-  OutputWindow window(output, options.output_limit);
+  OutputWindow window(output, options.output_limit,
+                      options.deflate64 ? kWindowSize64 : kWindowSize,
+                      options.deflate64 ? kMaxMatch64 : kMaxMatch);
   if (options.dictionary != nullptr && options.dictionary_size > 0) {
     window.Preset(options.dictionary, options.dictionary_size);
   }
   window.EnableChecksums(options.wrapper == DeflateWrapper::kGzip,
                          options.wrapper == DeflateWrapper::kZlib);
 
-  BlockDecoder decoder(&bits, &window);
+  BlockDecoder decoder(&bits, &window, options.deflate64);
   ZOR_RETURN_IF_ERROR(decoder.Run(UINT64_MAX));
   ZOR_RETURN_IF_ERROR(window.Finish());
 
@@ -968,8 +999,11 @@ class ChunkSink : public Writer {
 
 struct InflateReader::State {
   State(Reader* source, const InflateOptions& options)
-      : bits(source), window(&sink, options.output_limit),
-        decoder(&bits, &window) {}
+      : bits(source),
+        window(&sink, options.output_limit,
+               options.deflate64 ? kWindowSize64 : kWindowSize,
+               options.deflate64 ? kMaxMatch64 : kMaxMatch),
+        decoder(&bits, &window, options.deflate64) {}
 
   ChunkSink sink;
   BitReader bits;

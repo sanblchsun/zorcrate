@@ -59,6 +59,8 @@ enum Method : uint64_t {
   kMethodArm64 = 0x0A,
   kMethodRiscV = 0x0B,
   kMethodLzma2 = 0x21,
+  kMethodSwap2 = 0x020302,
+  kMethodSwap4 = 0x020304,
   kMethodLzma = 0x030101,
   kMethodBcjX86 = 0x03030103,
   kMethodBcj2 = 0x0303011B,
@@ -69,6 +71,7 @@ enum Method : uint64_t {
   kMethodSparcOld = 0x03030805,
   kMethodPpmd = 0x030401,
   kMethodDeflate = 0x040108,
+  kMethodDeflate64 = 0x040109,
   kMethodBzip2 = 0x040202,
   kMethodAes256Sha256 = 0x06F10701,
 };

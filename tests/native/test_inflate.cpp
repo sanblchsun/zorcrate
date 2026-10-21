@@ -291,6 +291,25 @@ constexpr uint8_t kGzipWrappedExpected[] = {
     0x20, 0xD0, 0xB4, 0xD0, 0xBB, 0xD1, 0x8F, 0x20, 0x67, 0x7A, 0x69, 0x70
 };
 constexpr size_t kGzipWrappedExpectedSize = 720;
+// Поток Deflate64 из шестнадцати байт, в котором есть всё, чем этот
+// вариант отличается от обычного deflate:
+//
+//   «ABCD», затем «X»;
+//   совпадение длиной 65531 на расстоянии 1 — длина больше 258, то есть
+//     код 285 с шестнадцатью дополнительными битами;
+//   совпадение длиной 300 на расстоянии 65536 — расстояние больше 32 КБ,
+//     то есть код 31 с четырнадцатью дополнительными битами, причём
+//     дополнительное значение предельное.
+//
+// В обычном deflate такой поток недопустим: кода расстояния 31 там нет.
+// Собран вручную — упаковщика Deflate64 у нас нет, да и сверка с 7-Zip
+// идёт на настоящих архивах (scripts/verify-7z.py), а здесь закреплены
+// сами таблицы: ошибка в них сразу меняет длину или содержимое.
+constexpr uint8_t kDeflate64[] = {
+    0x73, 0x74, 0x72, 0x76, 0x89, 0x18, 0xC5, 0xFF,
+    0x07, 0xA3, 0x29, 0x01, 0xFF, 0xFF, 0x07, 0x00};
+constexpr size_t kDeflate64ExpectedSize = 65836;
+
 // Распаковывает набор байт и возвращает результат вместе со статистикой.
 struct InflateOutcome {
   zor::Status status;
@@ -300,7 +319,7 @@ struct InflateOutcome {
 
 InflateOutcome Run(const uint8_t* packed, size_t packed_size,
                    zor::DeflateWrapper wrapper,
-                   uint64_t limit = UINT64_MAX) {
+                   uint64_t limit = UINT64_MAX, bool deflate64 = false) {
   InflateOutcome outcome;
   zor::MemoryReader input(packed, packed_size);
   zor::MemoryWriter output;
@@ -308,6 +327,7 @@ InflateOutcome Run(const uint8_t* packed, size_t packed_size,
   zor::InflateOptions options;
   options.wrapper = wrapper;
   options.output_limit = limit;
+  options.deflate64 = deflate64;
 
   auto result = zor::Inflate(&input, &output, options);
   outcome.status = result.status();
@@ -320,12 +340,14 @@ InflateOutcome Run(const uint8_t* packed, size_t packed_size,
 // Сравнивается с толкающим путём, который сверен с zlib на 780 случаях, —
 // значит проверяется именно переключение между вызовами, а не распаковка.
 InflateOutcome RunPulled(const uint8_t* packed, size_t packed_size,
-                         size_t chunk, uint64_t limit = UINT64_MAX) {
+                         size_t chunk, uint64_t limit = UINT64_MAX,
+                         bool deflate64 = false) {
   InflateOutcome outcome;
   zor::MemoryReader input(packed, packed_size);
 
   zor::InflateOptions options;
   options.output_limit = limit;
+  options.deflate64 = deflate64;
 
   auto reader = zor::InflateReader::Create(&input, options);
   if (!reader.ok()) {
@@ -574,4 +596,65 @@ ZOR_TEST(InflateReader_оболочки_не_поддерживает) {
   options.wrapper = zor::DeflateWrapper::kZlib;
   auto reader = zor::InflateReader::Create(&input, options);
   ZOR_EXPECT_ERROR(reader.status(), zor::Error::kUnsupported);
+}
+
+// --------------------------------------------------------------------------
+// Deflate64
+// --------------------------------------------------------------------------
+
+namespace {
+
+// Что должно получиться: «ABCD», затем «X» до 65536 байт, затем первые 300
+// байт этого же вывода.
+std::vector<uint8_t> Deflate64Expected() {
+  std::vector<uint8_t> data;
+  const char* start = "ABCD";
+  data.insert(data.end(), start, start + 4);
+  data.insert(data.end(), 65532, 'X');
+  // Копия делается заранее: вставка из того же вектора читала бы его
+  // после возможного перераспределения памяти.
+  const std::vector<uint8_t> head(data.begin(), data.begin() + 300);
+  data.insert(data.end(), head.begin(), head.end());
+  return data;
+}
+
+}  // namespace
+
+ZOR_TEST(Deflate64_далёкие_ссылки_и_длинные_совпадения) {
+  const auto outcome = Run(kDeflate64, sizeof(kDeflate64),
+                           zor::DeflateWrapper::kRaw, UINT64_MAX, true);
+  ZOR_EXPECT_OK(outcome.status);
+  ZOR_EXPECT_EQ(outcome.data.size(), kDeflate64ExpectedSize);
+  ZOR_EXPECT_TRUE(outcome.data == Deflate64Expected());
+}
+
+ZOR_TEST(Deflate64_вытягивающее_чтение_совпадает) {
+  const auto expected = Deflate64Expected();
+  for (size_t chunk : {size_t{1}, size_t{5}, size_t{4096}, size_t{1 << 20}}) {
+    const auto pulled = RunPulled(kDeflate64, sizeof(kDeflate64), chunk,
+                                  UINT64_MAX, true);
+    ZOR_EXPECT_OK(pulled.status);
+    ZOR_EXPECT_TRUE(pulled.data == expected);
+  }
+}
+
+ZOR_TEST(Deflate64_поток_не_принимается_обычным_deflate) {
+  // Код расстояния 31 в обычном deflate недопустим, и принять его значило
+  // бы прочитать чужую память за началом окна.
+  const auto outcome = Run(kDeflate64, sizeof(kDeflate64),
+                           zor::DeflateWrapper::kRaw, UINT64_MAX, false);
+  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kDataError);
+}
+
+ZOR_TEST(Deflate64_блок_без_сжатия_читается_одинаково) {
+  // Deflate64 — не надстройка над deflate, а другой вариант: код длины 285
+  // означает в нём не 258 байт, а число в следующих битах, поэтому один и
+  // тот же сжатый поток в двух режимах даёт разное. Совпадать обязано то,
+  // что от кодов не зависит, — блоки без сжатия.
+  const auto plain = Run(kStoredRaw, sizeof(kStoredRaw),
+                         zor::DeflateWrapper::kRaw);
+  const auto wide = Run(kStoredRaw, sizeof(kStoredRaw),
+                        zor::DeflateWrapper::kRaw, UINT64_MAX, true);
+  ZOR_EXPECT_OK(wide.status);
+  ZOR_EXPECT_TRUE(wide.data == plain.data);
 }

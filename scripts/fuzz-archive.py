@@ -61,10 +61,13 @@ def main():
     parser.add_argument("--password", default=None,
                         help="пароль, если образец зашифрован: без него "
                              "разбор остановится до самого интересного")
-    parser.add_argument("--codec", action="store_true",
+    parser.add_argument("--codec", nargs="?", const="", default=None,
                         help="образец — не архив, а поток кодека, и вместо "
                              "zor_probe передан zor_bzip2_tool или подобное "
-                             "средство: вызывается как «средство вход выход»")
+                             "средство: вызывается как «средство [режим] "
+                             "вход выход». Значением задаётся аргумент "
+                             "перед входом, если средство его требует: "
+                             "inflate_tool ждёт там оболочку потока")
     arguments = parser.parse_args()
 
     with open(arguments.sample, "rb") as handle:
@@ -81,11 +84,14 @@ def main():
             with open(case_path, "wb") as handle:
                 handle.write(data)
 
-            commands = ("decode",) if arguments.codec else ("list", "crc")
+            codec = arguments.codec is not None
+            commands = ("decode",) if codec else ("list", "crc")
             for command in commands:
-                if arguments.codec:
-                    call = [arguments.probe, case_path,
-                            os.path.join(work_dir, "out.bin")]
+                if codec:
+                    call = [arguments.probe]
+                    if arguments.codec:
+                        call.append(arguments.codec)
+                    call += [case_path, os.path.join(work_dir, "out.bin")]
                 else:
                     call = [arguments.probe, command, case_path]
                     if arguments.password:
@@ -110,7 +116,7 @@ def main():
 
     print()
     print(f"попыток:            {arguments.trials} x "
-          f"{1 if arguments.codec else 2} команды")
+          f"{1 if arguments.codec is not None else 2} команды")
     print(f"разобрано:          {parsed}")
     print(f"ошибка сообщена:    {reported}")
     print(f"ПАДЕНИЙ:            {crashed}")

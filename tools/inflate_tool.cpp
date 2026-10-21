@@ -1,7 +1,7 @@
 // inflate_tool.cpp — средство разработки: распаковывает поток deflate
 // ядром Zor. Нужно для сверки с эталонной реализацией (zlib).
 //
-//   inflate_tool <raw|zlib|gzip> <вход> <выход>
+//   inflate_tool <raw|raw64|zlib|gzip> <вход> <выход>
 //
 // В поставку не входит.
 
@@ -73,8 +73,8 @@ int RunBenchmark(const std::string& wrapper_name, const char* path,
 int main(int argc, char** argv) {
   if (argc != 4 && argc != 5) {
     std::fprintf(stderr,
-                 "Использование: inflate_tool <raw|zlib|gzip> <вход> <выход>\n"
-                 "               inflate_tool <raw|zlib|gzip> <вход> "
+                 "Использование: inflate_tool <raw|raw64|zlib|gzip> <вход> <выход>\n"
+                 "               inflate_tool <raw|raw64|zlib|gzip> <вход> "
                  "--bench <повторов>\n");
     return 2;
   }
@@ -88,6 +88,10 @@ int main(int argc, char** argv) {
     options.wrapper = zor::DeflateWrapper::kZlib;
   } else if (wrapper_name == "gzip") {
     options.wrapper = zor::DeflateWrapper::kGzip;
+  } else if (wrapper_name == "raw64") {
+    // Deflate64: окно 64 КБ и длинные совпадения.
+    options.wrapper = zor::DeflateWrapper::kRaw;
+    options.deflate64 = true;
   } else {
     std::fprintf(stderr, "неизвестная оболочка: %s\n", wrapper_name.c_str());
     return 2;

@@ -78,6 +78,13 @@ def build_corpus(root):
     with open(os.path.join(root, "программа.exe"), "wb") as f:
         f.write(bytes(code))
 
+    # Повтор на расстоянии больше 32 КБ и длиной больше 258 байт: обычный
+    # deflate такого не достаёт, а Deflate64 достаёт. На этих данных и
+    # видно, что его окно и длинные совпадения действительно работают.
+    block = bytes(random.getrandbits(8) for _ in range(60000))
+    with open(os.path.join(root, "далёкий повтор.bin"), "wb") as f:
+        f.write(block + block + b"Q" * 5000 + block)
+
     # Данные, на которых осмыслен фильтр Delta: плавно меняющиеся значения.
     with open(os.path.join(root, "волна.raw"), "wb") as f:
         f.write(bytes((k * 3 // 7) % 256 for k in range(200000)))
@@ -187,6 +194,11 @@ SUPPORTED = [
     ("PPMd без солид-режима", ["-m0=PPMd", "-ms=off"]),
     ("PPMd со сжатым оглавлением", ["-m0=PPMd", "-mhc=on"]),
     ("Deflate", ["-m0=Deflate"]),
+    ("Deflate64", ["-m0=Deflate64"]),
+    ("Deflate64 без солид-режима", ["-m0=Deflate64", "-ms=off"]),
+    ("перестановка байт по два", ["-m0=Swap2", "-m1=LZMA2"]),
+    ("перестановка байт по четыре", ["-m0=Swap4", "-m1=LZMA2"]),
+    ("перестановка и Delta", ["-m0=Swap4", "-m1=Delta:4", "-m2=LZMA2"]),
     ("Deflate быстрый", ["-m0=Deflate:a0"]),
     ("Deflate с перебором", ["-m0=Deflate:a1:fb258:pass=4"]),
     ("Deflate без солид-режима", ["-m0=Deflate", "-ms=off"]),
@@ -201,13 +213,9 @@ SUPPORTED = [
     ("быстрое сжатие", ["-mx=1"]),
 ]
 
-# Эти методы 7-Zip создавать умеет, а мы их пока не читаем. Проверяется
-# внятный отказ: выдача мусора под видом данных была бы хуже.
-UNSUPPORTED = [
-    ("Deflate64", ["-m0=Deflate64"]),
-    ("Swap2", ["-m0=Swap2"]),
-    ("Swap4", ["-m0=Swap4"]),
-]
+# Методов, которые 7-Zip создаёт, а мы не читаем, больше не осталось.
+# Отказ на неподдержанном проверяется отдельно — на многотомном архиве.
+UNSUPPORTED = []
 
 # Шифрование: пароль только на данные и пароль на всё оглавление.
 ENCRYPTED = [
@@ -265,6 +273,53 @@ def main():
             checked += len(reference)
             mark = "ок    " if len(failures) == before else "ПРОВАЛ"
             print(f"  {mark}  {name:<28} элементов: {len(reference)}")
+
+        # То же про Deflate64: если сжиматель не вышел за окно обычного
+        # deflate, разницы между ними нет и проверка ничего не говорит. На
+        # данных с повтором через 60 КБ Deflate64 обязан сжать заметно
+        # лучше — значит и окно 64 КБ, и длинные совпадения в деле.
+        wide = {}
+        for label, options in (("Deflate64", ["-m0=Deflate64"]),
+                               ("Deflate", ["-m0=Deflate"])):
+            archive = os.path.join(work, "wide-" + str(len(wide)) + ".7z")
+            if os.path.exists(archive):
+                os.remove(archive)
+            subprocess.run([SEVEN_ZIP, "a", "-t7z", *options, archive,
+                            "далёкий повтор.bin"],
+                           cwd=corpus, capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=600)
+            wide[label] = os.path.getsize(archive)
+        # Втрое — с запасом: случайные колебания столько не дают.
+        used = wide["Deflate64"] * 2 < wide["Deflate"]
+        print(f"  {'ок    ' if used else 'ПРОВАЛ'}  "
+              f"{'Deflate64 достал за 32 КБ':<28} "
+              f"{wide['Deflate64']} против {wide['Deflate']} байт")
+        if not used:
+            failures.append("Deflate64: окно больше 32 КБ не понадобилось, "
+                            "проверка совпадения сумм ничего не доказывает")
+
+        # Многотомный архив: части 7z — это побайтная разрезка одного файла,
+        # без отдельных заголовков, поэтому .001 ничем не отличается от
+        # усечённого архива. Читать такие мы пока не умеем, и отказ обязан
+        # называть обе возможности, а не сообщать о нехватке байт.
+        volumes = os.path.join(work, "части.7z")
+        for stale in os.listdir(work):
+            if stale.startswith("части.7z"):
+                os.remove(os.path.join(work, stale))
+        subprocess.run([SEVEN_ZIP, "a", "-t7z", "-v100k", volumes, "."],
+                       cwd=corpus, capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=600)
+        first = volumes + ".001"
+        result = subprocess.run([probe, "list", first], capture_output=True,
+                                text=True, stdin=subprocess.DEVNULL,
+                                timeout=600)
+        message = (result.stderr + result.stdout).lower()
+        explained = (result.returncode != 0 and "многотомн" in message and
+                     "не до конца" in message)
+        print(f"  {'ок    ' if explained else 'ПРОВАЛ'}  "
+              f"{'многотомный архив':<28} отказ называет обе причины")
+        if not explained:
+            failures.append("многотомный 7z: отказ не называет причину")
 
         # Совпадение сумм на архиве с BCJ2 ничего не доказало бы, если бы
         # сжиматель не вынес ни одного адреса: BCJ2 выродился бы в
