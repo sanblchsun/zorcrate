@@ -237,7 +237,9 @@ struct PositionTables {
     uint32_t bits = 0;
     for (uint32_t i = 0; i < 51; i += 2) {
       extra_bits[i] = static_cast<uint8_t>(bits);
-      extra_bits[i + 1] = static_cast<uint8_t>(bits);
+      // Ячейки назначаются парами, но последняя пара неполная: ячеек 51,
+      // и запись в 52-ю была бы выходом за массив.
+      if (i + 1 < 51) extra_bits[i + 1] = static_cast<uint8_t>(bits);
       if (i != 0 && bits < 17) ++bits;
     }
     uint32_t position = 0;

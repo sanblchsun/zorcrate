@@ -8,6 +8,7 @@
 #include "sevenzip_crypto.h"
 #include "sevenzip_format.h"
 #include "zor/archive/limits.h"
+#include "zor/codec/bzip2.h"
 #include "zor/codec/charset.h"
 #include "zor/codec/crc32.h"
 #include "zor/codec/filter.h"
@@ -16,6 +17,7 @@
 
 #ifdef ZOR_HAVE_LZMA
 #include "zor/codec/lzma.h"
+#include "zor/codec/ppmd.h"
 #endif
 
 namespace zor::sevenzip {
@@ -1027,7 +1029,24 @@ class FolderDecoder {
       return owned_.back().get();
     }
 
+    if (coder.method == kMethodBzip2) {
+      // Размер выхода bzip2 не нужен: он сам знает, где кончаются блоки.
+      auto decoder = Bzip2Decoder::Create(input.value());
+      ZOR_RETURN_IF_ERROR(decoder.status());
+      owned_.push_back(std::move(decoder.value()));
+      return owned_.back().get();
+    }
+
 #ifdef ZOR_HAVE_LZMA
+    if (coder.method == kMethodPpmd) {
+      auto decoder = PpmdDecoder::Create(
+          input.value(), coder.properties.data(), coder.properties.size(),
+          output_size, options_.limits.max_dictionary_size);
+      ZOR_RETURN_IF_ERROR(decoder.status());
+      owned_.push_back(std::move(decoder.value()));
+      return owned_.back().get();
+    }
+
     if (coder.method == kMethodLzma || coder.method == kMethodLzma2) {
       const auto variant = coder.method == kMethodLzma
                                ? LzmaDecoder::Variant::kLzma
@@ -1218,12 +1237,17 @@ Status SevenZipReader::Load(uint64_t base_offset) {
       }
 
       FolderDecoder decoder(source_, header_streams, offsets, options_);
-      auto stream = decoder.Build(0);
-      ZOR_RETURN_IF_ERROR(stream.status());
-
-      decoded.resize(static_cast<size_t>(size.value()));
       const bool header_encrypted = header_streams.folders[0].encrypted();
       info_.encrypted_names = header_encrypted;
+
+      // Ошибка возможна уже при сборке цепочки кодеков: распаковщики,
+      // читающие начало своего потока сразу, на неверном пароле видят
+      // мусор ещё до первого байта данных.
+      auto stream = decoder.Build(0);
+      ZOR_RETURN_IF_ERROR(
+          ExplainEncryptedFailure(stream.status(), header_encrypted));
+
+      decoded.resize(static_cast<size_t>(size.value()));
 
       Status unpacked = stream.value()->ReadExact(decoded.data(),
                                                   decoded.size());
@@ -1405,14 +1429,13 @@ Status SevenZipReader::ExtractFolder(size_t folder_index,
                                      uint64_t total) {
   FolderDecoder decoder(source_, streams_, pack_offsets_, options_);
   auto stream = decoder.Build(folder_index);
-  ZOR_RETURN_IF_ERROR(stream.status());
+  ZOR_RETURN_IF_ERROR(ExplainEncryptedFailure(
+      stream.status(), streams_.folders[folder_index].encrypted()));
 
   // Подпотоки лежат подряд: чтобы добраться до нужного, предыдущие
   // приходится прочитать. Это свойство формата, а не нашего кода.
   std::vector<uint8_t> buffer(256 * 1024);
   size_t next_wanted = 0;
-  size_t substream = 0;
-  uint64_t offset_in_folder = 0;
 
   for (size_t entry_index : folder_entries_[folder_index]) {
     const Entry& entry = entries_[entry_index];
@@ -1453,7 +1476,6 @@ Status SevenZipReader::ExtractFolder(size_t folder_index,
       }
 
       left -= got.value();
-      offset_in_folder += got.value();
       if (needed) {
         *done += got.value();
         if (!sink->ReportProgress(*done, total)) {
@@ -1476,7 +1498,6 @@ Status SevenZipReader::ExtractFolder(size_t folder_index,
     }
     ZOR_RETURN_IF_ERROR(result);
 
-    ++substream;
     if (next_wanted >= wanted.size()) break;   // дальше в этой папке не нужно
   }
 

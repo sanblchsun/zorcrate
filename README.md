@@ -108,7 +108,7 @@ Zor создаёт архивы с шифрованием AES-256 в вариа�
 ставятся отдельными командами и в репозитории не хранятся:
 
 ```
-scripts/fetch-lzma-sdk.sh    распаковщики LZMA и LZMA2 для 7z
+scripts/fetch-lzma-sdk.sh    LZMA, LZMA2 и PPMd для 7z
 scripts/fetch-unrar.sh       распаковщик RAR
 ```
 

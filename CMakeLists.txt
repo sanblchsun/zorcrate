@@ -77,6 +77,8 @@ if(EXISTS "${ZOR_LZMA_SDK}/LzmaDec.c")
     "${ZOR_LZMA_SDK}/Bra86.c"
     "${ZOR_LZMA_SDK}/BraIA64.c"
     "${ZOR_LZMA_SDK}/Delta.c"
+    "${ZOR_LZMA_SDK}/Ppmd7.c"
+    "${ZOR_LZMA_SDK}/Ppmd7Dec.c"
     "${ZOR_LZMA_SDK}/CpuArch.c"
   )
   target_include_directories(zor_lzma PUBLIC "${ZOR_LZMA_SDK}")
@@ -169,6 +171,7 @@ add_library(zor_core STATIC
   src/zor/codec/huffman_encoder.cpp
   src/zor/codec/inflate.cpp
   src/zor/codec/lzx.cpp
+  src/zor/codec/bzip2.cpp
   src/zor/codec/deflate.cpp
   src/zor/io/file_stream.cpp
   src/zor/archive/limits.cpp
@@ -195,6 +198,7 @@ endif()
 if(ZOR_HAVE_LZMA)
   target_sources(zor_core PRIVATE
     src/zor/codec/lzma.cpp
+    src/zor/codec/ppmd.cpp
     src/zor/codec/filter.cpp
     src/zor/format/sevenzip/sevenzip_crypto.cpp
     src/zor/format/sevenzip/sevenzip_reader.cpp
@@ -297,6 +301,9 @@ if(ZOR_BUILD_TOOLS)
 
   add_executable(zor_inflate_tool tools/inflate_tool.cpp)
   target_link_libraries(zor_inflate_tool PRIVATE zor_core)
+
+  add_executable(zor_bzip2_tool tools/bzip2_tool.cpp)
+  target_link_libraries(zor_bzip2_tool PRIVATE zor_core)
 
   if(ZOR_HAVE_LZMA)
     add_executable(zor_lzma_tool tools/lzma_tool.cpp)

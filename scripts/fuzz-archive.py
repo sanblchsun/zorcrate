@@ -61,6 +61,10 @@ def main():
     parser.add_argument("--password", default=None,
                         help="пароль, если образец зашифрован: без него "
                              "разбор остановится до самого интересного")
+    parser.add_argument("--codec", action="store_true",
+                        help="образец — не архив, а поток кодека, и вместо "
+                             "zor_probe передан zor_bzip2_tool или подобное "
+                             "средство: вызывается как «средство вход выход»")
     arguments = parser.parse_args()
 
     with open(arguments.sample, "rb") as handle:
@@ -77,10 +81,15 @@ def main():
             with open(case_path, "wb") as handle:
                 handle.write(data)
 
-            for command in ("list", "crc"):
-                call = [arguments.probe, command, case_path]
-                if arguments.password:
-                    call += ["--password", arguments.password]
+            commands = ("decode",) if arguments.codec else ("list", "crc")
+            for command in commands:
+                if arguments.codec:
+                    call = [arguments.probe, case_path,
+                            os.path.join(work_dir, "out.bin")]
+                else:
+                    call = [arguments.probe, command, case_path]
+                    if arguments.password:
+                        call += ["--password", arguments.password]
                 completed = subprocess.run(call, capture_output=True,
                                            stdin=subprocess.DEVNULL,
                                            timeout=120)
@@ -100,7 +109,8 @@ def main():
                     print(completed.stderr.decode(errors="replace")[:2000])
 
     print()
-    print(f"попыток:            {arguments.trials} x 2 команды")
+    print(f"попыток:            {arguments.trials} x "
+          f"{1 if arguments.codec else 2} команды")
     print(f"разобрано:          {parsed}")
     print(f"ошибка сообщена:    {reported}")
     print(f"ПАДЕНИЙ:            {crashed}")

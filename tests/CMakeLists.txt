@@ -8,6 +8,7 @@ add_executable(zor_tests
   native/test_tar.cpp
   native/test_crc32.cpp
   native/test_inflate.cpp
+  native/test_bzip2.cpp
   native/test_zip.cpp
   native/test_zip_writer.cpp
   native/test_crypto.cpp
