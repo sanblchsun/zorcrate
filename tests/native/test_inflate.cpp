@@ -7,6 +7,7 @@
 
 #include "framework.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -24,10 +25,7 @@ namespace {
 constexpr uint8_t kEmptyRaw[] = {
     0x03, 0x00
 };
-constexpr uint8_t kEmptyRawExpected[] = {
-    0  // данных нет
-};
-constexpr size_t kEmptyRawExpectedSize = 0;
+constexpr size_t kEmptyRawExpectedSize = 0;  // данных нет
 
 // короткая строка в UTF-8
 constexpr uint8_t kShortRaw[] = {
@@ -318,6 +316,37 @@ InflateOutcome Run(const uint8_t* packed, size_t packed_size,
   return outcome;
 }
 
+// То же вытягивающим чтением: данные забираются порциями по chunk байт.
+// Сравнивается с толкающим путём, который сверен с zlib на 780 случаях, —
+// значит проверяется именно переключение между вызовами, а не распаковка.
+InflateOutcome RunPulled(const uint8_t* packed, size_t packed_size,
+                         size_t chunk, uint64_t limit = UINT64_MAX) {
+  InflateOutcome outcome;
+  zor::MemoryReader input(packed, packed_size);
+
+  zor::InflateOptions options;
+  options.output_limit = limit;
+
+  auto reader = zor::InflateReader::Create(&input, options);
+  if (!reader.ok()) {
+    outcome.status = reader.status();
+    return outcome;
+  }
+
+  std::vector<uint8_t> buffer(chunk);
+  while (true) {
+    auto got = reader.value()->Read(buffer.data(), buffer.size());
+    if (!got.ok()) {
+      outcome.status = got.status();
+      return outcome;
+    }
+    if (got.value() == 0) break;
+    outcome.data.insert(outcome.data.end(), buffer.begin(),
+                        buffer.begin() + static_cast<ptrdiff_t>(got.value()));
+  }
+  return outcome;
+}
+
 bool SameBytes(const std::vector<uint8_t>& actual, const uint8_t* expected,
                size_t expected_size) {
   if (actual.size() != expected_size) return false;
@@ -334,7 +363,7 @@ ZOR_TEST(Inflate_пустой_поток) {
   const auto outcome = Run(kEmptyRaw, sizeof(kEmptyRaw),
                            zor::DeflateWrapper::kRaw);
   ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_EQ(outcome.data.size(), size_t{0});
+  ZOR_EXPECT_EQ(outcome.data.size(), kEmptyRawExpectedSize);
 }
 
 ZOR_TEST(Inflate_короткая_строка) {
@@ -490,4 +519,59 @@ ZOR_TEST(Inflate_не_принимает_чужой_заголовок_gzip) {
 ZOR_TEST(Inflate_пустой_вход_сообщает_об_обрыве) {
   const auto outcome = Run(nullptr, 0, zor::DeflateWrapper::kRaw);
   ZOR_EXPECT_ERROR(outcome.status, zor::Error::kUnexpectedEnd);
+}
+
+// --------------------------------------------------------------------------
+// Вытягивающее чтение
+// --------------------------------------------------------------------------
+
+ZOR_TEST(InflateReader_совпадает_с_толкающим_путём) {
+  // Размер порции меняется от одного байта до заведомо большего, чем весь
+  // поток: внутреннее состояние распаковщика обязано переживать остановку
+  // в любом месте — посреди блока, посреди совпадения, на границе блоков.
+  struct Sample {
+    const char* name;
+    const uint8_t* data;
+    size_t size;
+  };
+  const Sample samples[] = {
+      {"пустой", kEmptyRaw, sizeof(kEmptyRaw)},
+      {"строка", kShortRaw, sizeof(kShortRaw)},
+      {"без сжатия", kStoredRaw, sizeof(kStoredRaw)},
+      {"перекрытие", kRepeatRaw, sizeof(kRepeatRaw)},
+  };
+
+  for (const Sample& sample : samples) {
+    const auto pushed = Run(sample.data, sample.size,
+                            zor::DeflateWrapper::kRaw);
+    ZOR_EXPECT_OK(pushed.status);
+    for (size_t chunk : {size_t{1}, size_t{2}, size_t{7}, size_t{1000},
+                         size_t{1 << 20}}) {
+      const auto pulled = RunPulled(sample.data, sample.size, chunk);
+      ZOR_EXPECT_OK(pulled.status);
+      ZOR_EXPECT_TRUE(pulled.data == pushed.data);
+    }
+  }
+}
+
+ZOR_TEST(InflateReader_предел_вывода_соблюдается) {
+  const auto pulled = RunPulled(kStoredRaw, sizeof(kStoredRaw), 16, 10);
+  ZOR_EXPECT_ERROR(pulled.status, zor::Error::kLimitExceeded);
+}
+
+ZOR_TEST(InflateReader_обрыв_потока_сообщается) {
+  const auto pulled = RunPulled(kShortRaw, sizeof(kShortRaw) - 4, 8);
+  ZOR_EXPECT_FALSE(pulled.status.ok());
+}
+
+ZOR_TEST(InflateReader_оболочки_не_поддерживает) {
+  // Оболочку zlib или gzip вытягивающее чтение не берёт: проверить сумму в
+  // конце может только тот, кто дочитал поток, а здесь это не обязано
+  // произойти. Отказ должен быть внятным, а не молчаливым пропуском
+  // проверки.
+  zor::MemoryReader input(kShortRaw, sizeof(kShortRaw));
+  zor::InflateOptions options;
+  options.wrapper = zor::DeflateWrapper::kZlib;
+  auto reader = zor::InflateReader::Create(&input, options);
+  ZOR_EXPECT_ERROR(reader.status(), zor::Error::kUnsupported);
 }

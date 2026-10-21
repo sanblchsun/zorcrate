@@ -319,6 +319,11 @@ class OutputWindow {
   // Сколько ещё можно записать до предела вывода.
   uint64_t remaining_limit() const { return limit_ - total_; }
 
+  // Отдаёт накопленное, не завершая поток. Нужно вытягивающему чтению:
+  // данные должны доходить до запрашивающего, не дожидаясь, пока
+  // заполнится буфер окна.
+  Status Flush() { return FlushPending(); }
+
   Status Finish() { return FlushPending(); }
 
   uint64_t total() const { return total_; }
@@ -503,61 +508,123 @@ Status ReadDynamicTables(BitReader* bits, HuffmanTable* literals,
 // Основной цикл
 // --------------------------------------------------------------------------
 
-Status InflateBlocks(BitReader* bits, OutputWindow* window) {
-  bool final_block = false;
+// Распаковщик блоков с возможностью остановиться и продолжить.
+//
+// Остановка нужна вытягивающему чтению: в архивах 7z поток deflate читают
+// по запросу, порциями, и распаковщик обязан прерваться, когда у
+// запрашивающего кончилось место, а потом продолжить с того же места.
+// Поэтому состояние — тип блока, его таблицы, остаток несжатых данных —
+// живёт в полях, а не в локальных переменных цикла.
+class BlockDecoder {
+ public:
+  BlockDecoder(BitReader* bits, OutputWindow* window)
+      : bits_(bits), window_(window) {}
 
-  while (!final_block) {
-    Result<unsigned> last = bits->ReadBit();
+  bool finished() const { return finished_; }
+
+  // Распаковывает, пока всего выданных байт не станет until или пока
+  // поток не кончится. UINT64_MAX означает «до конца потока».
+  Status Run(uint64_t until) {
+    while (!finished_ && window_->total() < until) {
+      switch (phase_) {
+        case Phase::kHeader:
+          ZOR_RETURN_IF_ERROR(ReadHeader());
+          break;
+        case Phase::kStored:
+          ZOR_RETURN_IF_ERROR(RunStored(until));
+          break;
+        case Phase::kSymbols:
+          ZOR_RETURN_IF_ERROR(RunSymbols(until));
+          break;
+      }
+    }
+    return Status::Ok();
+  }
+
+ private:
+  enum class Phase { kHeader, kStored, kSymbols };
+
+  void EndBlock() {
+    if (final_block_) {
+      finished_ = true;
+    } else {
+      phase_ = Phase::kHeader;
+    }
+  }
+
+  Status ReadHeader() {
+    Result<unsigned> last = bits_->ReadBit();
     if (!last.ok()) return last.status();
-    final_block = last.value() != 0;
+    final_block_ = last.value() != 0;
 
-    Result<uint32_t> type = bits->ReadBits(2);
+    Result<uint32_t> type = bits_->ReadBits(2);
     if (!type.ok()) return type.status();
 
     if (type.value() == 0) {
       // Несжатый блок: длина и её дополнение, выровненные по байту.
-      bits->AlignToByte();
-      Result<uint32_t> length = bits->ReadBits(16);
+      bits_->AlignToByte();
+      Result<uint32_t> length = bits_->ReadBits(16);
       if (!length.ok()) return length.status();
-      Result<uint32_t> complement = bits->ReadBits(16);
+      Result<uint32_t> complement = bits_->ReadBits(16);
       if (!complement.ok()) return complement.status();
 
       if ((length.value() ^ 0xFFFF) != complement.value()) {
         return Fail(Error::kDataError,
                     "длина несжатого блока не совпадает с дополнением");
       }
-
-      // Данные переносятся крупными порциями прямо в окно вывода: такими
-      // блоками кодируются уже сжатые файлы, и побайтовое чтение делало бы
-      // их распаковку на порядок медленнее.
-      uint32_t left = length.value();
-      while (left > 0) {
-        const size_t chunk = std::min<size_t>(left, kWindowSize);
-        if (chunk > window->remaining_limit()) {
-          return Fail(Error::kLimitExceeded,
-                      "распакованных данных больше заявленного размера");
-        }
-        ZOR_RETURN_IF_ERROR(window->Reserve(static_cast<unsigned>(chunk)));
-        ZOR_RETURN_IF_ERROR(
-            bits->ReadAlignedBytes(window->WriteSpace(), chunk));
-        window->Commit(chunk);
-        left -= static_cast<uint32_t>(chunk);
-      }
-      continue;
+      stored_left_ = length.value();
+      phase_ = Phase::kStored;
+      return Status::Ok();
     }
 
     if (type.value() == 3) {
       return Fail(Error::kDataError, "недопустимый тип блока deflate");
     }
 
-    HuffmanTable literals;
-    HuffmanTable distances;
-
     if (type.value() == 1) {
-      ZOR_RETURN_IF_ERROR(BuildFixedTables(&literals, &distances));
+      ZOR_RETURN_IF_ERROR(BuildFixedTables(&literals_, &distances_));
     } else {
-      ZOR_RETURN_IF_ERROR(ReadDynamicTables(bits, &literals, &distances));
+      ZOR_RETURN_IF_ERROR(ReadDynamicTables(bits_, &literals_, &distances_));
     }
+    phase_ = Phase::kSymbols;
+    return Status::Ok();
+  }
+
+  // Данные несжатого блока переносятся крупными порциями прямо в окно
+  // вывода: такими блоками кодируются уже сжатые файлы, и побайтовое
+  // чтение делало бы их распаковку на порядок медленнее.
+  Status RunStored(uint64_t until) {
+    while (stored_left_ > 0) {
+      if (window_->total() >= until) return Status::Ok();
+
+      size_t chunk = std::min<size_t>(stored_left_, kWindowSize);
+      // За запрошенную границу не выходим: лишнее пришлось бы держать в
+      // промежуточном буфере.
+      if (until != UINT64_MAX) {
+        const uint64_t room = until - window_->total();
+        if (chunk > room) chunk = static_cast<size_t>(room);
+      }
+      if (chunk > window_->remaining_limit()) {
+        return Fail(Error::kLimitExceeded,
+                    "распакованных данных больше заявленного размера");
+      }
+      ZOR_RETURN_IF_ERROR(window_->Reserve(static_cast<unsigned>(chunk)));
+      ZOR_RETURN_IF_ERROR(
+          bits_->ReadAlignedBytes(window_->WriteSpace(), chunk));
+      window_->Commit(chunk);
+      stored_left_ -= static_cast<uint32_t>(chunk);
+    }
+    EndBlock();
+    return Status::Ok();
+  }
+
+  Status RunSymbols(uint64_t until) {
+    // Поля разбираются в локальные ссылки: это самый горячий цикл
+    // распаковки, и обращение через this в нём лишнее.
+    BitReader* bits = bits_;
+    OutputWindow* window = window_;
+    const HuffmanTable& literals = literals_;
+    const HuffmanTable& distances = distances_;
 
     // Худший шаг: код литерала или длины до 15 битов, 5 дополнительных
     // битов длины, код дистанции до 15 битов и 13 дополнительных. Набираем
@@ -567,6 +634,8 @@ Status InflateBlocks(BitReader* bits, OutputWindow* window) {
     constexpr unsigned kMaxMatchLength = 258;
 
     for (;;) {
+      if (window->total() >= until) return Status::Ok();
+
       ZOR_RETURN_IF_ERROR(bits->Ensure(kBitsPerStep));
       // Одного запаса хватает и на литерал, и на любое совпадение, поэтому
       // внутри шага место в окне больше не проверяется.
@@ -589,7 +658,10 @@ Status InflateBlocks(BitReader* bits, OutputWindow* window) {
         continue;
       }
 
-      if (symbol == static_cast<int>(kEndOfBlock)) break;
+      if (symbol == static_cast<int>(kEndOfBlock)) {
+        EndBlock();
+        return Status::Ok();
+      }
 
       const unsigned length_index = static_cast<unsigned>(symbol) - 257;
       if (length_index >= 29) {
@@ -651,8 +723,19 @@ Status InflateBlocks(BitReader* bits, OutputWindow* window) {
       }
     }
   }
-  return Status::Ok();
-}
+
+  BitReader* bits_;
+  OutputWindow* window_;
+  Phase phase_ = Phase::kHeader;
+  bool final_block_ = false;
+  bool finished_ = false;
+  uint32_t stored_left_ = 0;
+
+  // Таблицы живут между блоками не ради скорости, а потому что блок может
+  // прерваться посередине: его коды нужны и после возврата.
+  HuffmanTable literals_;
+  HuffmanTable distances_;
+};
 
 // --------------------------------------------------------------------------
 // Оболочки
@@ -768,7 +851,8 @@ Result<InflateStats> Inflate(Reader* input, Writer* output,
   window.EnableChecksums(options.wrapper == DeflateWrapper::kGzip,
                          options.wrapper == DeflateWrapper::kZlib);
 
-  ZOR_RETURN_IF_ERROR(InflateBlocks(&bits, &window));
+  BlockDecoder decoder(&bits, &window);
+  ZOR_RETURN_IF_ERROR(decoder.Run(UINT64_MAX));
   ZOR_RETURN_IF_ERROR(window.Finish());
 
   // Проверка контрольной суммы оболочки.
@@ -823,6 +907,124 @@ Result<InflateStats> Inflate(Reader* input, Writer* output,
   stats.bytes_out = window.total();
   stats.trailing_bits = bits.bits_buffered() % 8;
   return stats;
+}
+
+// --------------------------------------------------------------------------
+// Вытягивающее чтение
+// --------------------------------------------------------------------------
+
+namespace {
+
+// Приёмник, который пишет прямо в буфер запрашивающего, а то, что не
+// поместилось, откладывает до следующего обращения.
+//
+// Излишек неизбежен: окно отдаёт данные порциями, кратными своему
+// внутреннему устройству, и остановиться ровно на запрошенном байте оно не
+// может. Излишек невелик — не больше одного совпадения или одной порции
+// несжатого блока.
+class ChunkSink : public Writer {
+ public:
+  void Target(uint8_t* out, size_t size) {
+    out_ = out;
+    size_ = size;
+    written_ = 0;
+  }
+
+  size_t written() const { return written_; }
+
+  size_t TakeSpare(uint8_t* out, size_t size) {
+    const size_t take = std::min(size, spare_.size() - taken_);
+    std::memcpy(out, spare_.data() + taken_, take);
+    taken_ += take;
+    if (taken_ == spare_.size()) {
+      spare_.clear();
+      taken_ = 0;
+    }
+    return take;
+  }
+
+  Status Write(const void* data, size_t size) override {
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    const size_t direct = std::min(size, size_ - written_);
+    if (direct > 0) {
+      std::memcpy(out_ + written_, bytes, direct);
+      written_ += direct;
+    }
+    if (direct < size) {
+      spare_.insert(spare_.end(), bytes + direct, bytes + size);
+    }
+    return Status::Ok();
+  }
+
+ private:
+  uint8_t* out_ = nullptr;
+  size_t size_ = 0;
+  size_t written_ = 0;
+  std::vector<uint8_t> spare_;
+  size_t taken_ = 0;
+};
+
+}  // namespace
+
+struct InflateReader::State {
+  State(Reader* source, const InflateOptions& options)
+      : bits(source), window(&sink, options.output_limit),
+        decoder(&bits, &window) {}
+
+  ChunkSink sink;
+  BitReader bits;
+  OutputWindow window;
+  BlockDecoder decoder;
+};
+
+InflateReader::InflateReader(std::unique_ptr<State> state)
+    : state_(std::move(state)) {}
+
+InflateReader::~InflateReader() = default;
+
+Result<std::unique_ptr<InflateReader>> InflateReader::Create(
+    Reader* source, const InflateOptions& options) {
+  if (source == nullptr) {
+    return Fail(Error::kInvalidArgument, "нет источника данных");
+  }
+  if (options.wrapper != DeflateWrapper::kRaw) {
+    return Fail(Error::kUnsupported,
+                "вытягивающее чтение deflate работает только без оболочки");
+  }
+
+  auto state = std::make_unique<State>(source, options);
+  if (options.dictionary != nullptr && options.dictionary_size > 0) {
+    state->window.Preset(options.dictionary, options.dictionary_size);
+  }
+  return std::unique_ptr<InflateReader>(new InflateReader(std::move(state)));
+}
+
+Result<size_t> InflateReader::Read(void* buffer, size_t size) {
+  State* state = state_.get();
+  auto* out = static_cast<uint8_t*>(buffer);
+  size_t produced = 0;
+
+  while (produced < size) {
+    // Сначала — отложенное с прошлого раза.
+    produced += state->sink.TakeSpare(out + produced, size - produced);
+    if (produced == size || state->decoder.finished()) break;
+
+    state->sink.Target(out + produced, size - produced);
+    const uint64_t before = state->window.total();
+    Status step = state->decoder.Run(before + (size - produced));
+    if (step.ok()) step = state->window.Flush();
+    produced += state->sink.written();
+    state->sink.Target(nullptr, 0);
+    ZOR_RETURN_IF_ERROR(step);
+
+    if (state->window.total() == before && !state->decoder.finished()) {
+      // Шаг без выдачи и без конца потока означает, что распаковка стоит
+      // на месте: продолжать — значит зациклиться.
+      return Fail(Error::kDataError, "распаковка deflate не продвигается");
+    }
+  }
+
+  return produced;
 }
 
 }  // namespace zor

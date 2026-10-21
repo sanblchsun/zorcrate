@@ -73,6 +73,7 @@ if(EXISTS "${ZOR_LZMA_SDK}/LzmaDec.c")
   add_library(zor_lzma STATIC
     "${ZOR_LZMA_SDK}/LzmaDec.c"
     "${ZOR_LZMA_SDK}/Lzma2Dec.c"
+    "${ZOR_LZMA_SDK}/Bcj2.c"
     "${ZOR_LZMA_SDK}/Bra.c"
     "${ZOR_LZMA_SDK}/Bra86.c"
     "${ZOR_LZMA_SDK}/BraIA64.c"
@@ -197,6 +198,7 @@ endif()
 
 if(ZOR_HAVE_LZMA)
   target_sources(zor_core PRIVATE
+    src/zor/codec/bcj2.cpp
     src/zor/codec/lzma.cpp
     src/zor/codec/ppmd.cpp
     src/zor/codec/filter.cpp

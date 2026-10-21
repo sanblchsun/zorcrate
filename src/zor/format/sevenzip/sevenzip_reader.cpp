@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "sevenzip_crypto.h"
 #include "sevenzip_format.h"
 #include "zor/archive/limits.h"
+#include "zor/codec/bcj2.h"
 #include "zor/codec/bzip2.h"
 #include "zor/codec/charset.h"
 #include "zor/codec/crc32.h"
@@ -97,7 +99,11 @@ class HeaderReader {
   }
 
   Result<uint32_t> ReadUint32() {
-    uint8_t bytes[4];
+    // Обнуление не для порядка: без него сборка с оптимизацией не может
+    // доказать, что успешное чтение заполнило весь массив, и предупреждает
+    // о неинициализированных данных. Ложное предупреждение в разборе
+    // недоверенных заголовков скрывало бы настоящие.
+    uint8_t bytes[4] = {};
     ZOR_RETURN_IF_ERROR(ReadBytes(bytes, sizeof(bytes)));
     return static_cast<uint32_t>(bytes[0]) |
            (static_cast<uint32_t>(bytes[1]) << 8) |
@@ -106,7 +112,7 @@ class HeaderReader {
   }
 
   Result<uint64_t> ReadUint64() {
-    uint8_t bytes[8];
+    uint8_t bytes[8] = {};
     ZOR_RETURN_IF_ERROR(ReadBytes(bytes, sizeof(bytes)));
     uint64_t value = 0;
     for (int i = 7; i >= 0; --i) {
@@ -908,7 +914,21 @@ std::string MethodName(uint64_t method) {
     case kMethodIa64Old:       return "IA64";
     case kMethodRiscV:         return "RISCV";
     case kMethodAes256Sha256:  return "AES-256";
-    default:                   return "метод " + std::to_string(method);
+    default: {
+      // Неизвестный метод называем его номером в том же виде, в каком он
+      // записан в архиве и в DOC/Methods.txt: по байтам, шестнадцатерично.
+      // Десятичное число там не найти.
+      std::string text;
+      for (int shift = 56; shift >= 0; shift -= 8) {
+        const unsigned byte = static_cast<unsigned>((method >> shift) & 0xFF);
+        if (text.empty() && byte == 0 && shift != 0) continue;
+        const char digits[] = "0123456789ABCDEF";
+        if (!text.empty()) text += ' ';
+        text += digits[byte >> 4];
+        text += digits[byte & 0x0F];
+      }
+      return text;
+    }
   }
 }
 
@@ -1006,6 +1026,27 @@ class FolderDecoder {
     const uint64_t output_size =
         folder_->unpacked_sizes[static_cast<size_t>(out_index)];
 
+    // BCJ2 — единственный кодек формата с несколькими входами: адреса
+    // вызовов и переходов он держит в отдельных потоках.
+    if (coder.method == kMethodBcj2) {
+      if (coder.in_streams != 4) {
+        return Fail(Error::kBadFormat,
+                    "у BCJ2 должно быть четыре входа, а их " +
+                        std::to_string(coder.in_streams));
+      }
+      Reader* streams[4] = {};
+      for (unsigned k = 0; k < 4; ++k) {
+        auto input = BuildInput(in_base + k, depth + 1);
+        ZOR_RETURN_IF_ERROR(input.status());
+        streams[k] = input.value();
+      }
+      auto decoder = Bcj2Decoder::Create(streams[0], streams[1], streams[2],
+                                         streams[3], output_size);
+      ZOR_RETURN_IF_ERROR(decoder.status());
+      owned_.push_back(std::move(decoder.value()));
+      return owned_.back().get();
+    }
+
     if (coder.in_streams != 1) {
       return Fail(Error::kUnsupportedMethod,
                   "метод " + MethodName(coder.method) +
@@ -1026,6 +1067,18 @@ class FolderDecoder {
                                          coder.properties.size());
       ZOR_RETURN_IF_ERROR(filter.status());
       owned_.push_back(std::move(filter.value()));
+      return owned_.back().get();
+    }
+
+    if (coder.method == kMethodDeflate) {
+      InflateOptions options;
+      options.wrapper = DeflateWrapper::kRaw;
+      // Предел вывода заодно страхует от потока, который выдаёт больше
+      // объявленного в оглавлении.
+      options.output_limit = output_size;
+      auto decoder = InflateReader::Create(input.value(), options);
+      ZOR_RETURN_IF_ERROR(decoder.status());
+      owned_.push_back(std::move(decoder.value()));
       return owned_.back().get();
     }
 

@@ -53,6 +53,31 @@ def build_corpus(root):
         with open(os.path.join(small, f"file{i:03}.dat"), "wb") as f:
             f.write(bytes((i * 7 + k) % 251 for k in range(i * 37 + 1)))
 
+    # Похожее на машинный код x86: команды вызова и перехода с
+    # относительными адресами, причём адреса ведут в небольшой набор
+    # «функций» — так устроен настоящий код. На таких данных BCJ2
+    # действительно выносит адреса в отдельные потоки, и ветка
+    # преобразования не остаётся непроверенной.
+    functions = [random.randrange(0x1000, 0x48000) for _ in range(40)]
+    code = bytearray(b"MZ\x90\x00\x03\x00\x00\x00")
+    step = 0
+    while len(code) < 300000:
+        step += 1
+        if step % 7 == 0:
+            target = (random.choice(functions) - len(code) - 5) & 0xFFFFFFFF
+            code += b"\xE8" + target.to_bytes(4, "little")
+        elif step % 11 == 0:
+            target = (random.choice(functions) - len(code) - 5) & 0xFFFFFFFF
+            code += b"\xE9" + target.to_bytes(4, "little")
+        elif step % 13 == 0:
+            # Условные переходы занимают два байта кода операции.
+            target = (random.choice(functions) - len(code) - 6) & 0xFFFFFFFF
+            code += b"\x0F\x84" + target.to_bytes(4, "little")
+        else:
+            code += bytes([random.randrange(0x40, 0x60), 0x8B, 0xEC, 0x83, 0xEC])
+    with open(os.path.join(root, "программа.exe"), "wb") as f:
+        f.write(bytes(code))
+
     # Данные, на которых осмыслен фильтр Delta: плавно меняющиеся значения.
     with open(os.path.join(root, "волна.raw"), "wb") as f:
         f.write(bytes((k * 3 // 7) % 256 for k in range(200000)))
@@ -161,14 +186,27 @@ SUPPORTED = [
     ("PPMd мало памяти", ["-m0=PPMd:o6:mem1m"]),
     ("PPMd без солид-режима", ["-m0=PPMd", "-ms=off"]),
     ("PPMd со сжатым оглавлением", ["-m0=PPMd", "-mhc=on"]),
+    ("Deflate", ["-m0=Deflate"]),
+    ("Deflate быстрый", ["-m0=Deflate:a0"]),
+    ("Deflate с перебором", ["-m0=Deflate:a1:fb258:pass=4"]),
+    ("Deflate без солид-режима", ["-m0=Deflate", "-ms=off"]),
+    ("BCJ2", ["-m0=BCJ2"]),
+    ("BCJ2 со сжатием всех потоков",
+     ["-m0=BCJ2", "-m1=LZMA2", "-m2=LZMA2", "-m3=LZMA2"]),
+    ("BCJ2 с LZMA на потоках адресов",
+     ["-m0=BCJ2", "-m1=LZMA2", "-m2=LZMA", "-m3=LZMA"]),
+    ("BCJ2 без солид-режима", ["-m0=BCJ2", "-ms=off"]),
     ("сплошной блок целиком", ["-ms=on", "-m0=LZMA2"]),
     ("максимальное сжатие", ["-mx=9"]),
     ("быстрое сжатие", ["-mx=1"]),
 ]
 
+# Эти методы 7-Zip создавать умеет, а мы их пока не читаем. Проверяется
+# внятный отказ: выдача мусора под видом данных была бы хуже.
 UNSUPPORTED = [
-    ("Deflate", ["-m0=Deflate"]),
-    ("BCJ2", ["-m0=BCJ2"]),
+    ("Deflate64", ["-m0=Deflate64"]),
+    ("Swap2", ["-m0=Swap2"]),
+    ("Swap4", ["-m0=Swap4"]),
 ]
 
 # Шифрование: пароль только на данные и пароль на всё оглавление.
@@ -179,6 +217,8 @@ ENCRYPTED = [
     ("шифрование без сжатия", ["-ppassword123", "-m0=Copy"], "password123"),
     ("шифрование и BZip2", ["-ppassword123", "-m0=BZip2"], "password123"),
     ("шифрование и PPMd", ["-ppassword123", "-m0=PPMd"], "password123"),
+    ("шифрование и BCJ2", ["-ppassword123", "-m0=BCJ2"], "password123"),
+    ("шифрование и Deflate", ["-ppassword123", "-m0=Deflate"], "password123"),
 ]
 
 
@@ -225,6 +265,30 @@ def main():
             checked += len(reference)
             mark = "ок    " if len(failures) == before else "ПРОВАЛ"
             print(f"  {mark}  {name:<28} элементов: {len(reference)}")
+
+        # Совпадение сумм на архиве с BCJ2 ничего не доказало бы, если бы
+        # сжиматель не вынес ни одного адреса: BCJ2 выродился бы в
+        # копирование. На коде с повторяющимися адресами вызовов он обязан
+        # сжать лучше, чем LZMA2 сам по себе — значит адреса вынесены.
+        sizes = {}
+        for label, options in (("с BCJ2", ["-m0=BCJ2", "-m1=LZMA2",
+                                           "-m2=LZMA2", "-m3=LZMA2"]),
+                               ("без BCJ2", ["-m0=LZMA2"])):
+            archive = os.path.join(work, "bcj2-" + str(len(sizes)) + ".7z")
+            if os.path.exists(archive):
+                os.remove(archive)
+            subprocess.run([SEVEN_ZIP, "a", "-t7z", *options, archive,
+                            "программа.exe"],
+                           cwd=corpus, capture_output=True, text=True,
+                           stdin=subprocess.DEVNULL, timeout=600)
+            sizes[label] = os.path.getsize(archive)
+        gained = sizes["с BCJ2"] < sizes["без BCJ2"]
+        print(f"  {'ок    ' if gained else 'ПРОВАЛ'}  "
+              f"{'BCJ2 вынес адреса':<28} "
+              f"{sizes['с BCJ2']} против {sizes['без BCJ2']} байт")
+        if not gained:
+            failures.append("BCJ2: адреса не вынесены в отдельные потоки, "
+                            "проверка совпадения сумм ничего не доказывает")
 
         print()
         for name, options, password in ENCRYPTED:

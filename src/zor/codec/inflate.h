@@ -6,12 +6,13 @@
 // иначе файл на несколько гигабайт пришлось бы разворачивать целиком
 // в оперативной памяти.
 //
-// Формат используется в zip (метод 8), gzip, а также в cab под названием
-// MSZIP, поэтому реализация нужна прежде всех остальных кодеков.
+// Формат используется в zip (метод 8), gzip, в cab под названием MSZIP и
+// в 7z, поэтому реализация нужна прежде всех остальных кодеков.
 
 #pragma once
 
 #include <cstdint>
+#include <memory>
 
 #include "../io/stream.h"
 #include "../zor_status.h"
@@ -53,5 +54,33 @@ struct InflateStats {
 // Распаковывает поток из input в output.
 Result<InflateStats> Inflate(Reader* input, Writer* output,
                              const InflateOptions& options);
+
+// Вытягивающее чтение: распаковка идёт по запросу, порциями.
+//
+// Нужно формату 7z. Там элементы папки лежат одним потоком, и читатель
+// архива забирает из него ровно столько, сколько занимает очередной файл;
+// отдать всё сразу нельзя — папка бывает на несколько гигабайт.
+//
+// Оболочки zlib и gzip здесь не поддержаны: в 7z поток всегда без
+// оболочки, а проверять контрольную сумму в конце может только тот, кто
+// дочитал поток до конца, — для вытягивающего чтения это не гарантировано.
+class InflateReader : public Reader {
+ public:
+  static Result<std::unique_ptr<InflateReader>> Create(
+      Reader* source, const InflateOptions& options);
+
+  ~InflateReader() override;
+
+  InflateReader(const InflateReader&) = delete;
+  InflateReader& operator=(const InflateReader&) = delete;
+
+  Result<size_t> Read(void* buffer, size_t size) override;
+
+ private:
+  struct State;
+  explicit InflateReader(std::unique_ptr<State> state);
+
+  std::unique_ptr<State> state_;
+};
 
 }  // namespace zor
