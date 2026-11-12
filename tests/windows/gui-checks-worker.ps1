@@ -17,7 +17,25 @@ $gui = "C:\zortest\zor-gui.exe"
 $passed = 0
 $failed = 0
 
-function Note($text) { Add-Content -Path $log -Value $text -Encoding UTF8 }
+# Журнал одновременно читает запускающий сценарий, и Add-Content в этот
+# миг получает отказ: файл занят. Отказ молчаливый — счётчик проверок уже
+# увеличен, а строки в выводе нет, и однажды так потеряется строка о
+# провале. Поэтому открываем файл сами, разрешая чтение, и повторяем
+# попытку, если он всё-таки занят.
+function Note($text) {
+  $bytes = [Text.Encoding]::UTF8.GetBytes($text + "`r`n")
+  for ($try = 0; $try -lt 40; $try++) {
+    try {
+      $stream = [IO.File]::Open($log, [IO.FileMode]::Append,
+                                [IO.FileAccess]::Write,
+                                [IO.FileShare]::ReadWrite)
+      try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+      return
+    } catch {
+      Start-Sleep -Milliseconds 50
+    }
+  }
+}
 
 function Check($name, $condition, $detail = "") {
   if ($condition) {
@@ -50,6 +68,32 @@ public class ZorWin {
   public static extern int GetWindowTextW(IntPtr h, StringBuilder text, int max);
   [DllImport("user32.dll")]
   public static extern bool IsWindowVisible(IntPtr h);
+
+  // Осведомлённость о масштабе экрана: появилась в Windows 10 1607.
+  // Значение 2 означает «следит за масштабом каждого экрана» — то, что
+  // объявлено в манифесте. 0 означает, что манифест не подействовал и
+  // окно будет растянуто системой как картинка.
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetWindowDpiAwarenessContext(IntPtr h);
+  [DllImport("user32.dll")]
+  public static extern int GetAwarenessFromDpiAwarenessContext(IntPtr ctx);
+
+  [DllImport("shell32.dll", CharSet=CharSet.Unicode)]
+  public static extern int ExtractIconExW(string file, int index,
+                                          IntPtr[] large, IntPtr[] small,
+                                          int count);
+
+  // Значок класса окна: тот, что видно в заголовке и на панели задач.
+  // Значок в ресурсах файла сюда сам не попадает, это разные вещи.
+  // GCLP_HICON = -14.
+  [DllImport("user32.dll", EntryPoint="GetClassLongPtrW")]
+  public static extern IntPtr GetClassLongPtr64(IntPtr h, int index);
+  [DllImport("user32.dll", EntryPoint="GetClassLongW")]
+  public static extern uint GetClassLong32(IntPtr h, int index);
+  public static IntPtr ClassIcon(IntPtr h) {
+    if (IntPtr.Size == 8) return GetClassLongPtr64(h, -14);
+    return new IntPtr((int)GetClassLong32(h, -14));
+  }
 }
 '@
 
@@ -354,6 +398,86 @@ if (Test-Path "$root\aes.7z") {
 if (Test-Path "$root\hidden.7z") {
   CheckEncryptedHeaders
 }
+
+# --------------------------------------------------------------------------
+# Внешний вид: значок, сведения о версии, масштаб экрана
+# --------------------------------------------------------------------------
+#
+# Всё это даёт манифест и файл ресурсов. Проверка нужна потому, что их
+# отсутствие ничего не ломает — программа просто выглядит чужой: значок
+# стандартный, свойства файла пустые, окно на экране с масштабом больше
+# 100% мутное. Такое не заметишь, пока не посмотришь.
+
+# Рисование нужно только для сравнения значков.
+Add-Type -AssemblyName System.Drawing
+
+# Сравнивает два рисунка по точкам. Сравнение описателей значков
+# бессмысленно: системный значок в каждом процессе свой описатель.
+function BitmapsEqual($a, $b) {
+  if ($a.Width -ne $b.Width -or $a.Height -ne $b.Height) { return $false }
+  for ($y = 0; $y -lt $a.Height; $y += 2) {
+    for ($x = 0; $x -lt $a.Width; $x += 2) {
+      if ($a.GetPixel($x, $y).ToArgb() -ne $b.GetPixel($x, $y).ToArgb()) {
+        return $false
+      }
+    }
+  }
+  return $true
+}
+
+function CheckAppearance {
+  Note "=== внешний вид и масштаб ==="
+
+  $icons = [ZorWin]::ExtractIconExW($gui, -1, $null, $null, 0)
+  Check "в программе есть значок" ($icons -ge 1) "найдено значков: $icons"
+
+  $version = (Get-Item $gui).VersionInfo.FileVersion
+  Check "сведения о версии записаны" (-not [string]::IsNullOrWhiteSpace($version)) `
+        "версия: '$version'"
+
+  Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+  $process = Start-Process -FilePath $gui -PassThru
+  $window = WaitFor { FindByClass "ZorMainWindow" } 10
+  Check "окно программы открылось" ($window -ne [IntPtr]::Zero) ""
+
+  if ($window -ne [IntPtr]::Zero) {
+    $awareness = -1
+    try {
+      $context = [ZorWin]::GetWindowDpiAwarenessContext($window)
+      $awareness = [ZorWin]::GetAwarenessFromDpiAwarenessContext($context)
+    } catch {
+      $awareness = -2   # система старше Windows 10 1607
+    }
+    Check "манифест объявил слежение за масштабом экрана" ($awareness -eq 2) `
+          "получено: $awareness (0 — манифест не подействовал)"
+
+    # Значок в файле и значок окна — разные вещи: первый показывает
+    # Проводник, второй задаёт класс окна. Пока класс его не задавал,
+    # в заголовке и на панели задач висел безликий системный
+    # прямоугольник, а проверка выше этого не замечала.
+    $same = $true
+    try {
+      $handle = [ZorWin]::ClassIcon($window)
+      if ($handle -eq [IntPtr]::Zero) {
+        $same = $true
+      } else {
+        $ours = [System.Drawing.Icon]::FromHandle($handle).ToBitmap()
+        $stock = [System.Drawing.SystemIcons]::Application.ToBitmap()
+        $same = BitmapsEqual $ours $stock
+        $ours.Dispose(); $stock.Dispose()
+      }
+    } catch {
+      $same = $true
+    }
+    Check "у окна свой значок, а не системный" (-not $same) ""
+  }
+
+  if ($process -ne $null) {
+    Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+  }
+}
+
+CheckAppearance
 
 Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
 Note ""

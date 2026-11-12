@@ -1,4 +1,4 @@
-# Снимает изображение рабочего стола машины.
+﻿# Снимает изображение рабочего стола машины.
 #
 # Подключение по SSH работает в сессии без рабочего стола, поэтому окна
 # оттуда не видны и снимок не получится. Задача планировщика с ключами
@@ -23,7 +23,19 @@ $g.Dispose(); $bmp.Dispose()
 
 Remove-Item C:\zortest\screen.png -ErrorAction SilentlyContinue
 
-$user = $env:USERNAME
+# Задача выполняется от имени того, кто вошёл за консолью, а не от имени
+# учётной записи, под которой пришло подключение по SSH: если в системе
+# несколько пользователей, это разные учётные записи. Раньше здесь стояло
+# $env:USERNAME, и задача с ключом /it не запускалась вообще — планировщик
+# молча оставлял «Last Result: 267011», то есть «не запускалась ни разу».
+# Пароль при этом не нужен: /ru вместе с /it означает вход по токену уже
+# открытой сессии, а не по паролю.
+$user = (Get-CimInstance Win32_ComputerSystem).UserName
+if (-not $user) {
+  Write-Output "за консолью машины никто не вошёл: снимать нечего"
+  exit 1
+}
+
 schtasks /create /tn ZorCapture /ru $user /it /f /sc once /st 23:59 `
   /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\zortest\capture_worker.ps1" | Out-Null
 schtasks /run /tn ZorCapture | Out-Null

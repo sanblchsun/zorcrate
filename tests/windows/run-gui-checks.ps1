@@ -17,22 +17,45 @@ $ErrorActionPreference = "Continue"
 $log = "C:\zortest\pwd\gui.log"
 Remove-Item $log -ErrorAction SilentlyContinue
 
-$session = (query user 2>&1 | Select-String "Active")
-if (-not $session) {
-  Write-Output "в системе нет активной сессии пользователя: окна создать негде"
+# Задача выполняется от имени того, кто вошёл за консолью, а не от имени
+# учётной записи, под которой пришло подключение по SSH: если в системе
+# несколько пользователей, это разные учётные записи. Раньше здесь стояло
+# $env:USERNAME, и задача с ключом /it не запускалась вообще — планировщик
+# молча оставлял «Last Result: 267011», то есть «не запускалась ни разу».
+# Пароль при этом не нужен: /ru вместе с /it означает вход по токену уже
+# открытой сессии, а не по паролю.
+$console = (Get-CimInstance Win32_ComputerSystem).UserName
+if (-not $console) {
+  Write-Output "за консолью машины никто не вошёл: окна создать негде"
   exit 1
 }
+Write-Output "проверки выполняются в сессии $console"
 
-schtasks /create /tn ZorGuiChecks /ru $env:USERNAME /it /f /sc once /st 23:59 `
+schtasks /create /tn ZorGuiChecks /ru $console /it /f /sc once /st 23:59 `
   /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\zortest\gui-checks-worker.ps1" | Out-Null
 schtasks /run /tn ZorGuiChecks | Out-Null
+
+# Читаем журнал, не запрещая в него писать. Get-Content открывает файл
+# так, что запись на это время невозможна, и строка, которую сценарий
+# проверок добавлял именно в этот миг, пропадала: в выводе оказывалось
+# 29 строк при счётчике 30.
+function ReadLog($path) {
+  try {
+    $stream = [IO.File]::Open($path, [IO.FileMode]::Open,
+                              [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try {
+      return (New-Object IO.StreamReader($stream, [Text.Encoding]::UTF8)).ReadToEnd()
+    } finally { $stream.Dispose() }
+  } catch {
+    return ""
+  }
+}
 
 $waited = 0
 while ($waited -lt 300) {
   Start-Sleep -Seconds 2
   $waited += 2
-  if ((Test-Path $log) -and
-      ((Get-Content $log -Raw -Encoding UTF8) -match "проверка завершена")) { break }
+  if ((Test-Path $log) -and (ReadLog $log) -match "проверка завершена") { break }
 }
 schtasks /delete /tn ZorGuiChecks /f | Out-Null
 
@@ -41,10 +64,24 @@ if (-not (Test-Path $log)) {
   exit 1
 }
 
-Get-Content $log -Encoding UTF8
-$text = Get-Content $log -Raw -Encoding UTF8
+$text = ReadLog $log
+Write-Output $text.TrimEnd()
 if ($text -notmatch "проверка завершена") {
   Write-Output "проверка не дошла до конца за $waited с"
   exit 1
 }
-if ($text -match "провалено (\d+)" -and [int]$Matches[1] -gt 0) { exit 1 }
+
+# Счётчик и строки должны сходиться. Если строк меньше, чем насчитано
+# проверок, значит журнал потерял строку — и неизвестно какую.
+$lines = ([regex]::Matches($text, "(?m)^  (ок|ПРОВАЛ) ")).Count
+if ($text -match "пройдено (\d+), провалено (\d+)") {
+  $total = [int]$Matches[1] + [int]$Matches[2]
+  if ($lines -ne $total) {
+    Write-Output "в журнале $lines строк о проверках, а насчитано ${total}: журнал неполон"
+    exit 1
+  }
+  if ([int]$Matches[2] -gt 0) { exit 1 }
+} else {
+  Write-Output "в журнале нет итога"
+  exit 1
+}

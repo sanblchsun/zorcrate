@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(zor
-  VERSION 0.1.0
+  VERSION 0.2.0
   DESCRIPTION "Простой бесплатный архиватор для Windows"
   LANGUAGES CXX)
 
@@ -226,6 +226,50 @@ if(WIN32)
 endif()
 
 # --------------------------------------------------------------------------
+# Ресурсы Windows: значок, манифест, сведения о версии
+# --------------------------------------------------------------------------
+#
+# Манифест нужен не для красоты. Без него система считает программу
+# написанной до 2006 года: рисует элементы управления в старом оформлении
+# и растягивает окно на экранах с масштабом больше 100%, отчего оно
+# выглядит мутным. Значок без ресурса тоже не появится — Проводник
+# показывает стандартный.
+
+if(WIN32)
+  # Кодовая страница файлов ресурсов. Без неё русские строки в свойствах
+  # файла искажаются: сборщик читает UTF-8 как однобайтовую кодировку.
+  # Задать её внутри .rc не получается — ни #pragma code_page, ни метка
+  # порядка байтов на llvm-windres не действуют, только этот параметр.
+  if(MSVC)
+    string(APPEND CMAKE_RC_FLAGS " /c65001")
+  else()
+    string(APPEND CMAKE_RC_FLAGS " --codepage=65001")
+  endif()
+
+  string(REPLACE "." "," ZOR_VERSION_COMMAS "${PROJECT_VERSION},0")
+  set(ZOR_VERSION "${PROJECT_VERSION}")
+  set(ZOR_ICON "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/zor.ico")
+
+  # Значок и манифест упомянуты внутри .rc, а их CMake не видит: он
+  # разбирает #include, но не ICON и не строку с манифестом. Без явной
+  # зависимости изменённый значок не попадал бы в сборку — ресурс не
+  # пересобирается, сборка выглядит успешной, а в файле остаётся
+  # прежний рисунок.
+  set(ZOR_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/zor-gui.manifest")
+  configure_file(src/gui/zor-gui.rc.in "${CMAKE_CURRENT_BINARY_DIR}/zor-gui.rc"
+                 @ONLY)
+  set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/zor-gui.rc"
+               APPEND PROPERTY OBJECT_DEPENDS "${ZOR_ICON}" "${ZOR_MANIFEST}"
+               "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/resource.h")
+
+  set(ZOR_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/zor-cli.manifest")
+  configure_file(src/cli/zor-cli.rc.in "${CMAKE_CURRENT_BINARY_DIR}/zor-cli.rc"
+                 @ONLY)
+  set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/zor-cli.rc"
+               APPEND PROPERTY OBJECT_DEPENDS "${ZOR_ICON}" "${ZOR_MANIFEST}")
+endif()
+
+# --------------------------------------------------------------------------
 # Платформенный слой и программа — только Windows
 # --------------------------------------------------------------------------
 
@@ -252,10 +296,12 @@ if(WIN32)
   add_executable(zor_gui WIN32
     src/gui/main.cpp
     src/gui/window.cpp
+    src/gui/dpi.cpp
     src/gui/dialog_builder.cpp
     src/gui/create_dialog.cpp
     src/gui/progress_dialog.cpp
     src/gui/password_dialog.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/zor-gui.rc"
   )
   set_target_properties(zor_gui PROPERTIES OUTPUT_NAME "zor-gui")
   target_link_libraries(zor_gui PRIVATE zor_platform comctl32 shell32 ole32 comdlg32)
@@ -265,7 +311,10 @@ if(WIN32)
     target_link_options(zor_gui PRIVATE -municode)
   endif()
 
-  add_executable(zor_cli src/cli/main.cpp)
+  add_executable(zor_cli
+    src/cli/main.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/zor-cli.rc"
+  )
   set_target_properties(zor_cli PROPERTIES OUTPUT_NAME "zor")
   target_link_libraries(zor_cli PRIVATE zor_platform)
 

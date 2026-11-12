@@ -15,6 +15,7 @@
 #include "progress_dialog.h"
 #include "platform/win/fs.h"
 #include "resource.h"
+#include "dpi.h"
 #include "zor/format/sevenzip/sevenzip_writer.h"
 #include "zor/format/zip/zip_writer.h"
 #include "zor/archive/dos_time.h"
@@ -39,6 +40,20 @@ enum Column {
   kColumnModified,
   kColumnMethod,
   kColumnCount,
+};
+
+// Заголовки и ширины столбцов. Ширины заданы в точках базового масштаба
+// и пересчитываются под экран.
+constexpr struct {
+  const wchar_t* title;
+  int width;
+  int format;
+} kColumns[kColumnCount] = {
+    {L"Имя", 320, LVCFMT_LEFT},
+    {L"Размер", 100, LVCFMT_RIGHT},
+    {L"Сжат", 100, LVCFMT_RIGHT},
+    {L"Изменён", 130, LVCFMT_LEFT},
+    {L"Метод", 140, LVCFMT_LEFT},
 };
 
 std::wstring FormatSize(uint64_t bytes) {
@@ -121,6 +136,10 @@ class MainWindow::Impl {
 
   void CreateChildren();
   void LayoutChildren();
+
+  // Пересчитывает интерфейс под новый масштаб экрана.
+  void ApplyDpi(int dpi);
+  int Scaled(int value) const { return Scale(value, dpi_); }
   void OnCommand(int id);
   void OnListNotify(LPNMHDR header);
   void OnGetDisplayInfo(NMLVDISPINFOW* info);
@@ -146,6 +165,12 @@ class MainWindow::Impl {
   HWND status_ = nullptr;
   HWND toolbar_ = nullptr;
   HWND path_bar_ = nullptr;
+
+  // Масштаб экрана и шрифт под него. Шрифт общий для всех элементов:
+  // каждый из них иначе взял бы системный растровый, который не
+  // масштабируется и выглядит как в девяностые.
+  int dpi_ = kBaseDpi;
+  HFONT font_ = nullptr;
 
   std::wstring archive_path_;
   SeekableReaderPtr source_;
@@ -229,7 +254,24 @@ LRESULT MainWindow::Impl::HandleMessage(UINT message, WPARAM wparam,
       return 0;
     }
 
+    case WM_DPICHANGED: {
+      // Система сообщает новый масштаб и предлагает прямоугольник окна:
+      // его надо принять, иначе окно останется прежнего размера в
+      // точках и станет вдвое меньше на вид.
+      const RECT* suggested = reinterpret_cast<const RECT*>(lparam);
+      SetWindowPos(window_, nullptr, suggested->left, suggested->top,
+                   suggested->right - suggested->left,
+                   suggested->bottom - suggested->top,
+                   SWP_NOZORDER | SWP_NOACTIVATE);
+      ApplyDpi(static_cast<int>(HIWORD(wparam)));
+      return 0;
+    }
+
     case WM_DESTROY:
+      if (font_ != nullptr) {
+        DeleteObject(font_);
+        font_ = nullptr;
+      }
       PostQuitMessage(0);
       return 0;
 
@@ -286,10 +328,6 @@ void MainWindow::Impl::CreateChildren() {
       WS_EX_STATICEDGE, L"STATIC", L"",
       WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_CENTERIMAGE, 0, 0, 0, 0,
       window_, reinterpret_cast<HMENU>(IDC_PATH_BAR), instance_, nullptr);
-  SendMessageW(path_bar_, WM_SETFONT,
-               reinterpret_cast<WPARAM>(
-                   GetStockObject(DEFAULT_GUI_FONT)),
-               TRUE);
 
   // Список файлов. Режим с обратными вызовами: содержимое запрашивается
   // по мере отрисовки, поэтому открытие огромного архива не требует
@@ -303,24 +341,12 @@ void MainWindow::Impl::CreateChildren() {
   ListView_SetExtendedListViewStyle(
       list_, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES);
 
-  const struct {
-    const wchar_t* title;
-    int width;
-    int format;
-  } columns[kColumnCount] = {
-      {L"Имя", 320, LVCFMT_LEFT},
-      {L"Размер", 100, LVCFMT_RIGHT},
-      {L"Сжат", 100, LVCFMT_RIGHT},
-      {L"Изменён", 130, LVCFMT_LEFT},
-      {L"Метод", 140, LVCFMT_LEFT},
-  };
-
   for (int i = 0; i < kColumnCount; ++i) {
     LVCOLUMNW column = {};
     column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_FMT;
-    column.pszText = const_cast<wchar_t*>(columns[i].title);
-    column.cx = columns[i].width;
-    column.fmt = columns[i].format;
+    column.pszText = const_cast<wchar_t*>(kColumns[i].title);
+    column.cx = Scaled(kColumns[i].width);
+    column.fmt = kColumns[i].format;
     ListView_InsertColumn(list_, i, &column);
   }
 
@@ -329,8 +355,41 @@ void MainWindow::Impl::CreateChildren() {
                             window_, reinterpret_cast<HMENU>(IDC_STATUS_BAR),
                             instance_, nullptr);
 
+  // Масштаб становится известен только теперь: он берётся от экрана, на
+  // котором оказалось окно.
+  ApplyDpi(DpiForWindow(window_));
+
   DragAcceptFiles(window_, TRUE);
   UpdateStatus(L"Откройте архив: Файл → Открыть или перетащите его в окно");
+}
+
+// Пересчитывает всё, что зависит от масштаба: шрифт элементов, ширины
+// столбцов и разметку. Вызывается при создании окна и при переносе его
+// на экран с другим масштабом.
+void MainWindow::Impl::ApplyDpi(int dpi) {
+  dpi_ = dpi;
+
+  HFONT font = CreateInterfaceFont(dpi_);
+  if (font != nullptr) {
+    // Старый шрифт удаляется только после того, как все элементы
+    // перешли на новый: удалить используемый шрифт — значит остаться
+    // без текста.
+    for (HWND control : {toolbar_, path_bar_, list_, status_}) {
+      if (control != nullptr) {
+        SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font),
+                     TRUE);
+      }
+    }
+    if (font_ != nullptr) DeleteObject(font_);
+    font_ = font;
+  }
+
+  if (list_ != nullptr) {
+    for (int i = 0; i < kColumnCount; ++i) {
+      ListView_SetColumnWidth(list_, i, Scaled(kColumns[i].width));
+    }
+  }
+  LayoutChildren();
 }
 
 void MainWindow::Impl::LayoutChildren() {
@@ -349,10 +408,10 @@ void MainWindow::Impl::LayoutChildren() {
   GetWindowRect(status_, &status_rect);
   const int status_height = status_rect.bottom - status_rect.top;
 
-  constexpr int kPathHeight = 22;
-  MoveWindow(path_bar_, 0, toolbar_height, client.right, kPathHeight, TRUE);
+  const int path_height = Scaled(22);
+  MoveWindow(path_bar_, 0, toolbar_height, client.right, path_height, TRUE);
 
-  const int list_top = toolbar_height + kPathHeight;
+  const int list_top = toolbar_height + path_height;
   MoveWindow(list_, 0, list_top, client.right,
              client.bottom - list_top - status_height, TRUE);
 }
@@ -1159,7 +1218,23 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
   window_class.hbrBackground =
       reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
   window_class.lpszClassName = kWindowClass;
-  window_class.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+  // Значок окна и панели задач. Задать его обязательно: значок в
+  // ресурсах файла сам сюда не попадает — без этих двух строк окно
+  // получает стандартный системный, тот самый безликий прямоугольник.
+  // Крупный и мелкий загружаются порознь: система умеет уменьшить
+  // крупный сама, но рисунок, выверенный под 16 точек, лежит в файле
+  // готовым, и незачем портить его растягиванием.
+  window_class.hIcon = static_cast<HICON>(LoadImageW(
+      instance, MAKEINTRESOURCEW(IDI_ZOR), IMAGE_ICON,
+      GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+      LR_DEFAULTCOLOR));
+  window_class.hIconSm = static_cast<HICON>(LoadImageW(
+      instance, MAKEINTRESOURCEW(IDI_ZOR), IMAGE_ICON,
+      GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+      LR_DEFAULTCOLOR));
+  if (window_class.hIcon == nullptr) {
+    window_class.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+  }
 
   if (RegisterClassExW(&window_class) == 0) return false;
 
@@ -1207,6 +1282,13 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
       CW_USEDEFAULT, CW_USEDEFAULT, 900, 600, nullptr, menu, instance, this);
 
   if (window_ == nullptr) return false;
+
+  // Размер при создании задан в точках базового масштаба: на каком
+  // экране окажется окно, до его создания неизвестно. Теперь известно.
+  if (dpi_ != kBaseDpi) {
+    SetWindowPos(window_, nullptr, 0, 0, Scaled(900), Scaled(600),
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+  }
 
   ShowWindow(window_, show_command);
   UpdateWindow(window_);

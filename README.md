@@ -200,6 +200,14 @@ cmake --build build-win -j
 Поддерживаются три архитектуры: `windows-x86_64.cmake`,
 `windows-i686.cmake` (для старых систем) и `windows-arm64.cmake`.
 
+Значок программы лежит в репозитории готовым файлом `src/gui/zor.ico`, но
+исходник его — сценарий, который этот файл рисует:
+
+```bash
+scripts/make-icons.py            # пересоздать src/gui/zor.ico
+scripts/make-icons.py --preview  # и заодно посмотреть все размеры разом
+```
+
 Собранное проверяется через wine, в том числе тестами ядра:
 
 ```bash
