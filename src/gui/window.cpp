@@ -134,6 +134,7 @@ class MainWindow::Impl {
                                      LPARAM lparam);
   LRESULT HandleMessage(UINT message, WPARAM wparam, LPARAM lparam);
 
+  void CreateToolbar();
   void CreateChildren();
   void LayoutChildren();
 
@@ -281,9 +282,16 @@ LRESULT MainWindow::Impl::HandleMessage(UINT message, WPARAM wparam,
   return DefWindowProcW(window_, message, wparam, lparam);
 }
 
-void MainWindow::Impl::CreateChildren() {
-  // Панель с основными действиями. Подписи текстом, без значков: значок
-  // без подписи приходится угадывать, а подпись понятна сразу.
+// Панель с основными действиями. Подписи текстом, без значков: значок
+// без подписи приходится угадывать, а подпись понятна сразу.
+//
+// Создаётся заново при каждой смене масштаба, и это не лень. Ширину
+// кнопки панель измеряет один раз, когда кнопку добавляют, и запоминает.
+// После смены шрифта подписи становятся шире, а кнопки остаются
+// прежними: «Добавить» превращается в «Доба…». Ни TB_AUTOSIZE, ни
+// сброс ширины через TB_SETBUTTONINFO измерения не повторяют —
+// проверено на экране с масштабом 150%.
+void MainWindow::Impl::CreateToolbar() {
   toolbar_ = CreateWindowExW(
       0, TOOLBARCLASSNAMEW, L"",
       WS_CHILD | WS_VISIBLE | TBSTYLE_FLAT | TBSTYLE_LIST | CCS_NODIVIDER,
@@ -320,8 +328,14 @@ void MainWindow::Impl::CreateChildren() {
   }
   SendMessageW(toolbar_, TB_ADDBUTTONS, items.size(),
                reinterpret_cast<LPARAM>(items.data()));
-  SendMessageW(toolbar_, TB_AUTOSIZE, 0, 0);
 
+  if (font_ != nullptr) {
+    SendMessageW(toolbar_, WM_SETFONT, reinterpret_cast<WPARAM>(font_), TRUE);
+  }
+  SendMessageW(toolbar_, TB_AUTOSIZE, 0, 0);
+}
+
+void MainWindow::Impl::CreateChildren() {
   // Строка с текущим местом внутри архива: без неё непонятно, в каком
   // каталоге находишься после перехода вглубь.
   path_bar_ = CreateWindowExW(
@@ -374,7 +388,7 @@ void MainWindow::Impl::ApplyDpi(int dpi) {
     // Старый шрифт удаляется только после того, как все элементы
     // перешли на новый: удалить используемый шрифт — значит остаться
     // без текста.
-    for (HWND control : {toolbar_, path_bar_, list_, status_}) {
+    for (HWND control : {path_bar_, list_, status_}) {
       if (control != nullptr) {
         SendMessageW(control, WM_SETFONT, reinterpret_cast<WPARAM>(font),
                      TRUE);
@@ -384,12 +398,28 @@ void MainWindow::Impl::ApplyDpi(int dpi) {
     font_ = font;
   }
 
+  // Панель пересоздаётся: измерить подписи заново она умеет только так.
+  // Поле обнуляется до разрушения окна, а не после: DestroyWindow по
+  // дороге рассылает сообщения, и обработчик, вызванный из них, нашёл
+  // бы в поле уже недействительный описатель.
+  if (toolbar_ != nullptr) {
+    HWND previous = toolbar_;
+    toolbar_ = nullptr;
+    DestroyWindow(previous);
+  }
+  CreateToolbar();
+
   if (list_ != nullptr) {
     for (int i = 0; i < kColumnCount; ++i) {
       ListView_SetColumnWidth(list_, i, Scaled(kColumns[i].width));
     }
   }
   LayoutChildren();
+
+  // Перерисовать всё целиком. Строка с путём — это STATIC, а он
+  // подложку под собой не стирает: после смены шрифта на её месте
+  // оставались обе надписи разом, старая под новой.
+  InvalidateRect(window_, nullptr, TRUE);
 }
 
 void MainWindow::Impl::LayoutChildren() {

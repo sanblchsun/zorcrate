@@ -68,6 +68,8 @@ public class ZorWin {
   public static extern int GetWindowTextW(IntPtr h, StringBuilder text, int max);
   [DllImport("user32.dll")]
   public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")]
+  public static extern int GetWindowThreadProcessId(IntPtr h, out int process);
 
   // Осведомлённость о масштабе экрана: появилась в Windows 10 1607.
   // Значение 2 означает «следит за масштабом каждого экрана» — то, что
@@ -110,6 +112,19 @@ $IDC_ASK_PASSWORD = 2202       # поле ввода пароля
 # Поэтому отсутствующий аргумент передаётся как [NullString]::Value.
 function FindByTitle($title) { return [ZorWin]::FindWindowW([NullString]::Value, $title) }
 function FindByClass($cls) { return [ZorWin]::FindWindowW($cls, [NullString]::Value) }
+
+# Окно нужного процесса, а не любое с таким классом. Прежде искали по
+# одному лишь классу сразу после Stop-Process, и находилось окно
+# прежнего, ещё не умершего процесса: оно отвечало на сообщения, а
+# через секунду исчезало, и дальнейшие проверки получали пустоту.
+function FindByClassOf($cls, $process) {
+  $window = FindByClass $cls
+  if ($window -eq [IntPtr]::Zero) { return [IntPtr]::Zero }
+  $owner = 0
+  [void][ZorWin]::GetWindowThreadProcessId($window, [ref]$owner)
+  if ($owner -ne $process.Id) { return [IntPtr]::Zero }
+  return $window
+}
 
 function WaitFor($finder, $seconds) {
   for ($i = 0; $i -lt $seconds * 10; $i++) {
@@ -238,7 +253,7 @@ function StartWithArchive($archive) {
 
   $copy = "$root\out\archive" + [IO.Path]::GetExtension($archive)
   $process = Start-Process -FilePath $gui -ArgumentList $copy -PassThru
-  $main = WaitFor { FindByClass "ZorMainWindow" } 20
+  $main = WaitFor { FindByClassOf "ZorMainWindow" $process } 20
   Start-Sleep -Milliseconds 700
   return @{ window = $main; process = $process }
 }
@@ -437,7 +452,7 @@ function CheckAppearance {
 
   Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
   $process = Start-Process -FilePath $gui -PassThru
-  $window = WaitFor { FindByClass "ZorMainWindow" } 10
+  $window = WaitFor { FindByClassOf "ZorMainWindow" $process } 10
   Check "окно программы открылось" ($window -ne [IntPtr]::Zero) ""
 
   if ($window -ne [IntPtr]::Zero) {

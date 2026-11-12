@@ -10,6 +10,8 @@
 #   vm.sh cmd    <команда cmd.exe>
 #   vm.sh ps     <команда PowerShell, вывод в UTF-8>
 #   vm.sh script <локальный .ps1>        выполнить скрипт на машине
+#   vm.sh insession <локальный .ps1> [аргументы]
+#                                        то же, но в сессии за консолью
 #   vm.sh put    <локальный> <удалённый>
 #   vm.sh get    <удалённый> <локальный>
 #   vm.sh shot   <локальный .png>        снимок экрана сессии пользователя
@@ -47,6 +49,19 @@ case "${1:-}" in
       "powershell -NoProfile -Command \"\$OutputEncoding=[Console]::OutputEncoding=[Text.Encoding]::UTF8; $*\""
     ;;
 
+  insession)
+    # То же, что script, но выполняется в сессии вошедшего за консолью
+    # пользователя: иначе нет ни рабочего стола, ни описания экранов.
+    shift
+    here="$(cd "$(dirname "$0")" && pwd)"
+    timeout 900 scp "${SSH_OPTS[@]}" "$1" "$HOST:$REMOTE_DIR/session.ps1" >/dev/null
+    shift
+    timeout 900 scp "${SSH_OPTS[@]}" "$here/in-session.ps1" \
+      "$HOST:$REMOTE_DIR/in-session.ps1" >/dev/null
+    timeout 900 ssh "${SSH_OPTS[@]}" "$HOST" \
+      "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\zortest\\in-session.ps1 $*"
+    ;;
+
   script)
     shift
     timeout 900 scp "${SSH_OPTS[@]}" "$1" "$HOST:$REMOTE_DIR/run.ps1" >/dev/null
@@ -77,7 +92,7 @@ case "${1:-}" in
     ;;
 
   *)
-    echo "использование: vm.sh {cmd|ps|script|put|get|shot} ..." >&2
+    echo "использование: vm.sh {cmd|ps|script|insession|put|get|shot} ..." >&2
     exit 2
     ;;
 esac

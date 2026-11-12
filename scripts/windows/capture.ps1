@@ -8,6 +8,14 @@ $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
 $worker = @'
+# Объявляем осведомлённость о масштабе до первого обращения к экрану.
+# Без этого на экране с масштабом 150% система отдаёт нам размеры в
+# уменьшенных точках и снимок выходит растянутой мутью — то есть ровно
+# то, что мы и хотим разглядеть, оказывается не видно.
+Add-Type -Namespace Zor -Name Dpi -MemberDefinition `
+  '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+[Zor.Dpi]::SetProcessDPIAware() | Out-Null
+
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
