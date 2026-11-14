@@ -204,6 +204,7 @@ add_library(zor_core STATIC
   src/zor/archive/limits.cpp
   src/zor/archive/reader.cpp
   src/zor/format/tar/tar_reader.cpp
+  src/zor/format/tar/tar_writer.cpp
   src/zor/format/packed/packed_reader.cpp
   src/zor/format/cab/cab_reader.cpp
   src/zor/format/iso/iso_reader.cpp

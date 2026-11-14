@@ -20,7 +20,9 @@
 #include <vector>
 
 #include "zor/format/sevenzip/sevenzip_writer.h"
+#include "zor/format/tar/tar_writer.h"
 #include "zor/format/zip/zip_writer.h"
+#include "zor/codec/deflate.h"
 #include "zor/io/file_stream.h"
 
 namespace {
@@ -102,9 +104,14 @@ int main(int argc, char** argv) {
   zor::sevenzip::WriteOptions seven_options;
   std::vector<std::string> inputs;
 
-  const bool make_seven = archive_path.size() > 3 &&
-                          archive_path.compare(archive_path.size() - 3, 3,
-                                               ".7z") == 0;
+  const auto ends_with = [&archive_path](const std::string& suffix) {
+    return archive_path.size() >= suffix.size() &&
+           archive_path.compare(archive_path.size() - suffix.size(),
+                                suffix.size(), suffix) == 0;
+  };
+  const bool make_seven = ends_with(".7z");
+  const bool make_tgz = ends_with(".tar.gz") || ends_with(".tgz");
+  const bool make_tar = ends_with(".tar") || make_tgz;
 
   for (int i = 2; i < argc; ++i) {
     const std::string argument = argv[i];
@@ -138,8 +145,27 @@ int main(int argc, char** argv) {
     return 1;
   }
 
+  // tar пишется строго вперёд, поэтому для tar.gz между ним и файлом
+  // ставится сжимающий поток — без временного файла.
+  std::unique_ptr<zor::DeflatingWriter> gzip;
+  zor::Writer* sink = output.value().get();
+  if (make_tgz) {
+    zor::DeflateOptions gzip_options;
+    gzip_options.level = zip_options.level;
+    gzip_options.wrapper = zor::DeflateWrapper::kGzip;
+    gzip = std::make_unique<zor::DeflatingWriter>(sink, gzip_options);
+    sink = gzip.get();
+  }
+
   zor::ArchiveWriterPtr writer;
-  if (make_seven) {
+  if (make_tar) {
+    auto created = zor::tar::Create(sink, zor::tar::WriteOptions());
+    if (!created.ok()) {
+      std::fprintf(stderr, "ошибка: %s\n", created.status().message().c_str());
+      return 1;
+    }
+    writer = std::move(created.value());
+  } else if (make_seven) {
     auto created = zor::sevenzip::SevenZipWriter::Create(output.value().get(),
                                                          seven_options);
     if (!created.ok()) {
@@ -177,6 +203,11 @@ int main(int argc, char** argv) {
     if (lstat(item.disk_path.c_str(), &info) == 0) {
       request.modified = TimestampOf(info);
       request.unix_mode = static_cast<uint32_t>(info.st_mode);
+      // tar пишет размер в заголовок перед данными: узнать его потом
+      // уже нельзя.
+      if (S_ISREG(info.st_mode)) {
+        request.size = static_cast<uint64_t>(info.st_size);
+      }
     }
 
     zor::Status status = zor::Status::Ok();
@@ -217,6 +248,16 @@ int main(int argc, char** argv) {
   if (!status.ok()) {
     std::fprintf(stderr, "ошибка завершения: %s\n", status.message().c_str());
     return 1;
+  }
+
+  // Сжимающий поток закрывается после архива: в его концовке лежат
+  // контрольная сумма и размер.
+  if (gzip != nullptr) {
+    const zor::Status closed = gzip->Finish();
+    if (!closed.ok()) {
+      std::fprintf(stderr, "ошибка сжатия: %s\n", closed.message().c_str());
+      return 1;
+    }
   }
 
   std::printf("создано элементов: %zu\n", writer->entry_count());

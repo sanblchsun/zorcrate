@@ -33,6 +33,8 @@
 #include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/sevenzip/sevenzip_writer.h"
 #include "zor/format/tar/tar_reader.h"
+#include "zor/codec/deflate.h"
+#include "zor/format/tar/tar_writer.h"
 #include "zor/format/zip/zip_reader.h"
 #include "zor/format/zip/zip_writer.h"
 
@@ -244,7 +246,7 @@ void PrintUsage() {
   out.Line(L"  zor l <архив>                  показать содержимое");
   out.Line(L"  zor x <архив> [-o каталог]     распаковать");
   out.Line(L"  zor t <архив>                  проверить целостность");
-  out.Line(L"  zor a <архив> <путь...>        создать архив: zip или 7z");
+  out.Line(L"  zor a <архив> <путь...>        создать: zip, 7z, tar, tar.gz");
   out.Line(L"  zor i <архив>                  сведения об архиве");
   out.Line(L"  zor assoc [on|off] [.zip ...]  связать форматы с Zor");
   out.Line(L"  zor menu [on|off]              команды в меню Проводника");
@@ -266,8 +268,8 @@ void PrintUsage() {
   out.Line(L"  --tolerate        читать повреждённый архив, насколько можно");
   out.Line(L"  -q                меньше сообщений");
   out.Line();
-  out.Line(L"Создаются zip и 7z — формат по расширению имени архива.");
-  out.Line(L"Читаются также rar, iso, cab и tar.");
+  out.Line(L"Создаются zip, 7z, tar и tar.gz — формат по расширению имени.");
+  out.Line(L"Читаются также rar, iso, cab, gz, bz2 и tar.bz2.");
 }
 
 int CommandList(zor::ArchiveReader* archive, const Options& options) {
@@ -585,15 +587,23 @@ int CommandAdd(const Options& options) {
   // Формат выбирается по расширению: так же это делает 7-Zip, и так
   // привычнее всего.
   const bool make_seven = EndsWithIgnoringCase(options.archive, L".7z");
+  const bool make_tgz = EndsWithIgnoringCase(options.archive, L".tar.gz") ||
+                        EndsWithIgnoringCase(options.archive, L".tgz");
+  const bool make_tar =
+      make_tgz || EndsWithIgnoringCase(options.archive, L".tar");
 
-  // Шифрование при создании 7z пока не сделано. Проверяем до создания
-  // файла: иначе на диске останется пустой архив от неудачной попытки.
-  // А создать незашифрованный архив в ответ на пароль было бы худшим из
-  // возможных поведений — человек считал бы данные защищёнными.
-  if (make_seven && (options.ask_password || !options.password.empty())) {
+  // Шифрование есть только в zip. Проверяем до создания файла: иначе на
+  // диске останется пустой архив от неудачной попытки. А создать
+  // незашифрованный архив в ответ на пароль было бы худшим из возможных
+  // поведений — человек считал бы данные защищёнными.
+  if ((make_seven || make_tar) &&
+      (options.ask_password || !options.password.empty())) {
     zor::Console::Err().Line(
-        L"ошибка: шифрование при создании архивов 7z пока не поддержано. "
-        L"Для защищённого архива укажите имя с расширением .zip");
+        make_tar ? L"ошибка: в формате tar шифрования нет вовсе. "
+                   L"Для защищённого архива укажите имя с расширением .zip"
+                 : L"ошибка: шифрование при создании архивов 7z пока не "
+                   L"поддержано. Для защищённого архива укажите имя с "
+                   L"расширением .zip");
     return 2;
   }
 
@@ -634,8 +644,28 @@ int CommandAdd(const Options& options) {
       : options.aes_bits == 192 ? zor::zip::AesStrength::kAes192
                                 : zor::zip::AesStrength::kAes256;
 
+  // tar пишется строго вперёд, поэтому для tar.gz между ним и файлом
+  // ставится сжимающий поток — без временного файла.
+  std::unique_ptr<zor::DeflatingWriter> gzip;
+  zor::Writer* sink = output.value().get();
+  if (make_tgz) {
+    zor::DeflateOptions gzip_options;
+    gzip_options.level = options.level;
+    gzip_options.wrapper = zor::DeflateWrapper::kGzip;
+    gzip = std::make_unique<zor::DeflatingWriter>(sink, gzip_options);
+    sink = gzip.get();
+  }
+
   zor::ArchiveWriterPtr writer;
-  if (make_seven) {
+  if (make_tar) {
+    auto created = zor::tar::Create(sink, zor::tar::WriteOptions());
+    if (!created.ok()) {
+      zor::Console::Err().Line(
+          L"ошибка: " + zor::win::Utf8ToWide(created.status().message()));
+      return 1;
+    }
+    writer = std::move(created.value());
+  } else if (make_seven) {
     auto created = zor::sevenzip::SevenZipWriter::Create(output.value().get(),
                                                          seven_options);
     if (!created.ok()) {
@@ -721,6 +751,9 @@ int CommandAdd(const Options& options) {
     if (info.ok()) {
       if (info.value().has_modified) request.modified = info.value().modified;
       request.windows_attributes = info.value().attributes;
+      // tar пишет размер в заголовок перед данными: узнать его потом
+      // уже нельзя.
+      if (!info.value().is_directory) request.size = info.value().size;
     }
 
     zor::Status status = zor::Status::Ok();
@@ -758,6 +791,20 @@ int CommandAdd(const Options& options) {
                              zor::win::Utf8ToWide(status.message()));
     return 1;
   }
+
+  // Сжимающий поток закрывается после архива: в его концовке лежат
+  // контрольная сумма и размер распакованных данных.
+  if (gzip != nullptr) {
+    const zor::Status closed = gzip->Finish();
+    if (!closed.ok()) {
+      zor::Console::Err().Line(L"ошибка: " +
+                               zor::win::Utf8ToWide(closed.message()));
+      return 1;
+    }
+  }
+  // Файл закрывается до того, как у него спросят размер: часть данных
+  // может ещё лежать в буфере.
+  output.value().reset();
 
   // Размер готового архива: по нему видно, что дало сжатие.
   auto archive_info = zor::win::QueryFileInfo(options.archive);

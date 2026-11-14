@@ -8,6 +8,10 @@
 # Сообщения воспроизводят ровно то, что делает человек: команду меню, ввод в
 # поле, нажатие кнопки.
 $ErrorActionPreference = "Continue"
+# Задача планировщика наследует кодовую страницу консоли, а не UTF-8:
+# без этого русский текст, пришедший от запущенных программ, читается
+# как набор знаков из другой кодировки.
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 
 $root = "C:\zortest\pwd"
 $log = "$root\gui.log"
@@ -209,6 +213,7 @@ $IDC_SETUP_DIRECTORY = 103
 $IDC_SETUP_ASSOCIATE = 105
 $IDC_SETUP_SHELL_MENU = 106
 $IDC_SETUP_START_MENU = 107
+$IDC_ARCHIVE_PATH = 2001       # поле имени в диалоге создания архива
 $IDM_VIEW_THEME_SYSTEM = 302   # обозначения из resource.h
 $IDM_VIEW_THEME_LIGHT = 303
 $IDM_VIEW_THEME_DARK = 304
@@ -792,7 +797,100 @@ function Run($name, $body) {
   }
 }
 
+# --------------------------------------------------------------------------
+# Создание tar и tar.gz из графической программы
+#
+# Путь создания у графической программы свой, не общий с консольной:
+# свои настройки, свой обход файлов, своё окно хода работы. Поэтому
+# проверяется он отдельно, и именно на tar — формате, где размер файла
+# обязан быть известен до записи данных, а поток закрывается в особом
+# порядке: сначала архив, потом сжатие.
+# --------------------------------------------------------------------------
+# Слепок дерева файлов: путь относительно корня и контрольная сумма.
+# Сравнение списков имён ничего не доказывает — сверяется содержимое.
+function Sha256Map($root) {
+  $map = @{}
+  foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File) {
+    $relative = $file.FullName.Substring($root.Length).TrimStart("\")
+    $map[$relative] = (Get-FileHash -LiteralPath $file.FullName `
+                       -Algorithm SHA256).Hash
+  }
+  return $map
+}
+
+function SameTree($first, $second) {
+  if ($first.Count -ne $second.Count) { return $false }
+  foreach ($key in $first.Keys) {
+    if (-not $second.ContainsKey($key)) { return $false }
+    if ($first[$key] -ne $second[$key]) { return $false }
+  }
+  return $true
+}
+
+function CheckCreateTar {
+  $work = "C:\zortest\tar-проба"
+  $sources = "$work\исходные"
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+  New-Item -Path $sources -ItemType Directory -Force | Out-Null
+  Set-Content -Path "$sources\записка.txt" -Value "содержимое для tar" `
+              -Encoding UTF8
+  New-Item -Path "$sources\вложено" -ItemType Directory -Force | Out-Null
+  Set-Content -Path "$sources\вложено\второй.txt" -Value "ещё один" `
+              -Encoding UTF8
+  $expected = Sha256Map $sources
+
+  $number = 0
+  foreach ($name in @("из-окна.tar", "из-окна.tar.gz")) {
+    $number++
+    $archive = "$work\$name"
+    $process = Start-Process -FilePath $gui `
+                             -ArgumentList @("--add", $sources) -PassThru
+    try {
+      $dialog = WaitFor { FindByTitle "Создание архива" } 10
+      if ($dialog -eq [IntPtr]::Zero) {
+        Check "диалог создания открылся ($name)" $false ""
+        continue
+      }
+
+      $field = [ZorWin]::GetDlgItem($dialog, $IDC_ARCHIVE_PATH)
+      [void][ZorWin]::SendMessageW($field, $WM_SETTEXT, [IntPtr]::Zero,
+                                   $archive)
+      [void][ZorWin]::PostMessageW($dialog, $WM_COMMAND, [IntPtr]$IDOK,
+                                   [IntPtr]::Zero)
+
+      $appeared = $false
+      for ($i = 0; $i -lt 150; $i++) {
+        if (Test-Path -LiteralPath $archive) { $appeared = $true; break }
+        Start-Sleep -Milliseconds 200
+      }
+      Check "окно создало $name" $appeared ""
+      if (-not $appeared) { continue }
+
+      # Сверяется содержимое, а не вывод списка: совпадение имён
+      # ничего не доказывает, а разбирать текст, пришедший из чужой
+      # кодовой страницы консоли, — отдельный источник ложных провалов.
+      Start-Sleep -Milliseconds 500
+      $into = "$work\извлечено$number"
+      & $zor x $archive -o $into --overwrite | Out-Null
+      $got = if (Test-Path -LiteralPath "$into\исходные") {
+        Sha256Map "$into\исходные"
+      } else { @{} }
+      Check "$name распаковывается в те же файлы" `
+            (SameTree $expected $got) `
+            ("файлов: " + $got.Count + ", ожидалось " + $expected.Count)
+    } finally {
+      if (-not $process.HasExited) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+      }
+      Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+      Start-Sleep -Milliseconds 300
+    }
+  }
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 Run "внешний вид" { CheckAppearance }
+Run "создание tar" { CheckCreateTar }
 Run "оформление" { CheckTheme }
 Run "окно установщика" { CheckSetupWindow }
 

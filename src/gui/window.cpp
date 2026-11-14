@@ -30,6 +30,8 @@
 #endif
 #include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/tar/tar_reader.h"
+#include "zor/codec/deflate.h"
+#include "zor/format/tar/tar_writer.h"
 #include "zor/format/zip/zip_reader.h"
 
 namespace zor::gui {
@@ -1213,6 +1215,22 @@ static std::wstring ExtractionFolder(const std::wstring& archive) {
 
 // Выбран ли формат 7z: судим по расширению имени, как это делает и
 // консольная программа, и сам 7-Zip.
+// Сравнение окончания имени без учёта регистра: «архив.TAR.GZ» — тоже
+// tar.gz.
+static bool EndsWithIgnoringCase(const std::wstring& text,
+                                 const std::wstring& suffix) {
+  if (text.size() < suffix.size()) return false;
+  const size_t offset = text.size() - suffix.size();
+  for (size_t i = 0; i < suffix.size(); ++i) {
+    wchar_t left = text[offset + i];
+    wchar_t right = suffix[i];
+    if (left >= L'A' && left <= L'Z') left = static_cast<wchar_t>(left + 32);
+    if (right >= L'A' && right <= L'Z') right = static_cast<wchar_t>(right + 32);
+    if (left != right) return false;
+  }
+  return true;
+}
+
 static bool EndsWith7z(const std::wstring& path) {
   if (path.size() < 3) return false;
   const wchar_t* tail = path.c_str() + path.size() - 3;
@@ -1245,18 +1263,49 @@ void MainWindow::Impl::CreateArchiveWith(
 
   // Формат — по расширению имени, которое выбрал человек.
   const bool make_seven = EndsWith7z(request.archive_path);
+  const bool make_tgz =
+      EndsWithIgnoringCase(request.archive_path, L".tar.gz") ||
+      EndsWithIgnoringCase(request.archive_path, L".tgz");
+  const bool make_tar =
+      make_tgz || EndsWithIgnoringCase(request.archive_path, L".tar");
 
-  // Шифрование при создании 7z пока не сделано. Создать незашифрованный
-  // архив в ответ на введённый пароль недопустимо: человек считал бы
-  // данные защищёнными.
-  if (make_seven && !request.password.empty()) {
-    ShowError(L"Шифрование при создании архивов 7z пока не поддержано.\n\n"
-              L"Для защищённого архива выберите имя с расширением .zip.");
+  // Шифрование есть только в zip. Создать незашифрованный архив в ответ
+  // на введённый пароль недопустимо: человек считал бы данные
+  // защищёнными.
+  if ((make_seven || make_tar) && !request.password.empty()) {
+    ShowError(make_tar
+                  ? L"В формате tar шифрования нет вовсе.\n\n"
+                    L"Для защищённого архива выберите имя с расширением .zip."
+                  : L"Шифрование при создании архивов 7z пока не "
+                    L"поддержано.\n\n"
+                    L"Для защищённого архива выберите имя с расширением "
+                    L".zip.");
     return;
   }
 
+  // tar пишется строго вперёд, поэтому для tar.gz между ним и файлом
+  // ставится сжимающий поток: без временного файла и без удержания
+  // архива в памяти.
+  std::unique_ptr<DeflatingWriter> gzip;
+  Writer* sink = output.value().get();
+  if (make_tgz) {
+    DeflateOptions gzip_options;
+    gzip_options.level = request.level;
+    gzip_options.wrapper = DeflateWrapper::kGzip;
+    gzip = std::make_unique<DeflatingWriter>(sink, gzip_options);
+    sink = gzip.get();
+  }
+
   ArchiveWriterPtr writer;
-  if (make_seven) {
+  if (make_tar) {
+    auto created = tar::Create(sink, tar::WriteOptions());
+    if (!created.ok()) {
+      ShowError(L"Не удалось начать запись архива:\n" +
+                win::Utf8ToWide(created.status().message()));
+      return;
+    }
+    writer = std::move(created.value());
+  } else if (make_seven) {
     sevenzip::WriteOptions options;
     options.level = request.level;
     auto created = sevenzip::SevenZipWriter::Create(output.value().get(),
@@ -1369,6 +1418,9 @@ void MainWindow::Impl::CreateArchiveWith(
           if (info.ok()) {
             if (info.value().has_modified) entry.modified = info.value().modified;
             entry.windows_attributes = info.value().attributes;
+            // tar пишет размер в заголовок перед данными: узнать его
+            // потом уже нельзя.
+            if (!info.value().is_directory) entry.size = info.value().size;
           }
 
           Status status = Status::Ok();
@@ -1429,9 +1481,17 @@ void MainWindow::Impl::CreateArchiveWith(
     if (!status.ok()) failure = win::Utf8ToWide(status.message());
   }
 
+  // Сжимающий поток закрывается после архива: в его концовке лежат
+  // контрольная сумма и размер распакованных данных.
+  if (failure.empty() && !cancelled && gzip != nullptr) {
+    const Status status = gzip->Finish();
+    if (!status.ok()) failure = win::Utf8ToWide(status.message());
+  }
+
   // Порядок важен: писатель держит указатель на поток, поэтому сначала
-  // освобождается он, и только потом закрывается файл.
+  // освобождается он, затем сжатие, и только потом закрывается файл.
   writer.reset();
+  gzip.reset();
   output.value().reset();
 
   if (cancelled) {

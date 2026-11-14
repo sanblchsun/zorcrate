@@ -29,6 +29,13 @@ struct EntryRequest {
 
   EntryKind kind = EntryKind::kFile;
 
+  // Размер содержимого, если он известен заранее.
+  //
+  // Нужен форматам, которые пишут его в заголовок перед самими данными
+  // и не могут вернуться назад: так устроен tar. ZIP и 7z поле
+  // не смотрят — они узнаю́т размер по ходу записи.
+  std::optional<uint64_t> size;
+
   std::optional<Timestamp> modified;
   std::optional<uint32_t> unix_mode;
   std::optional<uint32_t> windows_attributes;

@@ -62,7 +62,10 @@ class BitWriter {
 inline uint16_t ReverseCodeBits(uint16_t value, unsigned bit_count) {
   uint16_t result = 0;
   for (unsigned i = 0; i < bit_count; ++i) {
-    result = static_cast<uint16_t>((result << 1) | ((value >> i) & 1u));
+    // Приведение к беззнаковому до сдвига: иначе uint16_t повышается до
+    // int, и смешение знакового с беззнаковым даёт предупреждение.
+    result = static_cast<uint16_t>((static_cast<unsigned>(result) << 1) |
+                                   ((value >> i) & 1u));
   }
   return result;
 }

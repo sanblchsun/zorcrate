@@ -58,4 +58,26 @@ class Deflater {
 // Сжимает поток целиком. Удобно, когда данные уже есть в виде потока.
 Status Deflate(Reader* input, Writer* output, const DeflateOptions& options);
 
+// Поток записи, сжимающий всё, что в него пишут.
+//
+// Нужен там, где формат пишется строго вперёд и может быть обёрнут
+// сжатием: так получается tar.gz — tar пишется прямо в сжимающий поток,
+// без временного файла и без удержания архива в памяти.
+class DeflatingWriter : public Writer {
+ public:
+  DeflatingWriter(Writer* output, const DeflateOptions& options)
+      : deflater_(output, options) {}
+
+  Status Write(const void* data, size_t size) override {
+    return deflater_.Write(data, size);
+  }
+
+  // Дописывает остаток и оболочку. Обязателен: без него поток неполон,
+  // а у gzip не будет ни контрольной суммы, ни размера.
+  Status Finish() { return deflater_.Finish(); }
+
+ private:
+  Deflater deflater_;
+};
+
 }  // namespace zor
