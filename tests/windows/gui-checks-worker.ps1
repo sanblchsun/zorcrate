@@ -105,7 +105,9 @@ $WM_COMMAND = 0x0111
 $IDOK = 1
 $IDCANCEL = 2
 $IDM_ACTION_EXTRACT = 201      # «Извлечь» из resource.h
+$IDM_TOOLS_ASSOC = 351         # «Связать форматы с Zor»
 $IDC_ASK_PASSWORD = 2202       # поле ввода пароля
+$IDC_ASSOC_FIRST = 2301        # первая отметка в диалоге связи форматов
 
 # PowerShell превращает $null в пустую строку при передаче в параметр типа
 # string, и тогда FindWindow ищет окно с пустым именем класса или заголовком.
@@ -485,6 +487,35 @@ function CheckAppearance {
       $same = $true
     }
     Check "у окна свой значок, а не системный" (-not $same) ""
+
+    # Диалог связи форматов. Применять в нём ничего нельзя: он пишет в
+    # реестр, а это дело отдельного набора проверок. Здесь важно, что он
+    # достижим из меню и собран целиком — отметка на каждый формат.
+    [void][ZorWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$IDM_TOOLS_ASSOC,
+                                 [IntPtr]::Zero)
+    $dialog = WaitFor { FindByTitle "Связать форматы с Zor" } 5
+    Check "диалог связи форматов открывается из меню" `
+          ($dialog -ne [IntPtr]::Zero) ""
+
+    if ($dialog -ne [IntPtr]::Zero) {
+      $expected = @(".zip", ".7z", ".rar", ".tar", ".iso", ".cab")
+      $wrong = ""
+      for ($i = 0; $i -lt $expected.Count; $i++) {
+        $box = [ZorWin]::GetDlgItem($dialog, $IDC_ASSOC_FIRST + $i)
+        $text = New-Object Text.StringBuilder 64
+        if ($box -ne [IntPtr]::Zero) {
+          [void][ZorWin]::GetWindowTextW($box, $text, 64)
+        }
+        if ($box -eq [IntPtr]::Zero -or $text.ToString() -ne $expected[$i]) {
+          $wrong += "$($expected[$i]) "
+        }
+      }
+      Check "в диалоге есть отметка на каждый формат" ($wrong -eq "") $wrong
+
+      [void][ZorWin]::PostMessageW($dialog, $WM_COMMAND, [IntPtr]$IDCANCEL,
+                                   [IntPtr]::Zero)
+      Start-Sleep -Milliseconds 500
+    }
   }
 
   if ($process -ne $null) {
