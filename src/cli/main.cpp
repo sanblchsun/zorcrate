@@ -5,6 +5,7 @@
 //   zor t <архив>                  проверить целостность
 //   zor a <архив> <путь...>        создать архив (zip или 7z по расширению)
 //   zor i <архив>                  сведения об архиве
+//   zor assoc [on|off] [.zip ...]  связать форматы архивов с Zor
 
 #include <windows.h>
 
@@ -14,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "platform/win/assoc.h"
 #include "platform/win/console.h"
 #include "platform/win/disk_sink.h"
 #include "platform/win/fs.h"
@@ -226,6 +228,7 @@ void PrintUsage() {
   out.Line(L"  zor t <архив>                  проверить целостность");
   out.Line(L"  zor a <архив> <путь...>        создать архив: zip или 7z");
   out.Line(L"  zor i <архив>                  сведения об архиве");
+  out.Line(L"  zor assoc [on|off] [.zip ...]  связать форматы с Zor");
   out.Line();
   out.Line(L"Параметры:");
   out.Line(L"  -o <каталог>      куда распаковывать (по умолчанию текущий)");
@@ -779,6 +782,108 @@ int CommandAdd(const Options& options) {
   return 0;
 }
 
+// --------------------------------------------------------------------------
+// Связь расширений с Zor
+// --------------------------------------------------------------------------
+//
+// Zor предлагает себя для архивов и даёт системе свой значок на каждый
+// формат, но обработчиком по умолчанию не становится: это выбор
+// пользователя, см. platform/win/assoc.h.
+
+// Показывает состояние каждого формата. false — не удалось опросить.
+bool PrintAssocState(
+    const std::vector<const zor::win::FormatAssociation*>& formats) {
+  auto& out = zor::Console::Out();
+  for (const zor::win::FormatAssociation* format : formats) {
+    auto state = zor::win::QueryFormat(*format);
+    if (!state.ok()) {
+      zor::Console::Err().Line(
+          L"ошибка: " + zor::win::Utf8ToWide(state.status().message()));
+      return false;
+    }
+
+    // Неполным состояние бывает после правки реестра руками или
+    // оборванной отмены: одна половина записей есть, другой нет.
+    const wchar_t* mark = L"нет";
+    if (state.value().offered && state.value().registered) {
+      mark = L"предложен";
+    } else if (state.value().offered || state.value().registered) {
+      mark = L"неполно";
+    }
+
+    std::wstring opens;
+    if (state.value().is_default) {
+      opens = L"открывает Zor, значок наш";
+    } else if (state.value().opens_now.empty()) {
+      opens = L"не открывается ничем";
+    } else {
+      opens = L"открывает " + state.value().opens_now;
+    }
+
+    out.Line(L"  " + Pad(format->extension, 8) + Pad(format->title, 14) +
+             Pad(mark, 12) + opens);
+  }
+  return true;
+}
+
+int CommandAssoc(const std::vector<std::wstring>& words) {
+  auto& out = zor::Console::Out();
+
+  // Действие необязательно: «zor assoc .zip» — тоже осмысленная команда,
+  // показать состояние одного расширения.
+  std::wstring action;
+  size_t first = 0;
+  if (!words.empty() &&
+      (words[0] == L"on" || words[0] == L"off" || words[0] == L"show")) {
+    action = words[0];
+    first = 1;
+  }
+
+  std::vector<const zor::win::FormatAssociation*> chosen;
+  for (size_t i = first; i < words.size(); ++i) {
+    const zor::win::FormatAssociation* format = zor::win::FindFormat(words[i]);
+    if (format == nullptr) {
+      zor::Console::Err().Line(L"ошибка: Zor не открывает " + words[i]);
+      return 2;
+    }
+    chosen.push_back(format);
+  }
+  if (chosen.empty()) {
+    for (const zor::win::FormatAssociation& format : zor::win::KnownFormats()) {
+      chosen.push_back(&format);
+    }
+  }
+
+  if (action.empty() || action == L"show") {
+    if (!PrintAssocState(chosen)) return 1;
+    out.Line();
+    out.Line(L"«предложен» — Zor есть в списке «Открыть с помощью».");
+    out.Line(L"Значок формата показывается только у того расширения,");
+    out.Line(L"которое открывает Zor: свободные он занимает сам, занятые");
+    out.Line(L"не отнимает — их назначают в «Параметрах» Windows.");
+    return 0;
+  }
+
+  const bool enable = action == L"on";
+  const zor::Status status = enable ? zor::win::RegisterFormats(chosen)
+                                    : zor::win::UnregisterFormats(chosen);
+  if (!status.ok()) {
+    zor::Console::Err().Line(L"ошибка: " +
+                             zor::win::Utf8ToWide(status.message()));
+    return 1;
+  }
+
+  std::wstring listed;
+  for (const zor::win::FormatAssociation* format : chosen) {
+    if (!listed.empty()) listed += L" ";
+    listed += format->extension;
+  }
+  out.Line(enable ? L"Связано: " + listed : L"Связь отменена: " + listed);
+  out.Line();
+  if (!PrintAssocState(chosen)) return 1;
+  return 0;
+}
+
 bool ParseCharset(const std::wstring& name, zor::Charset* out) {
   if (name == L"utf8")   { *out = zor::Charset::kUtf8;   return true; }
   if (name == L"cp437")  { *out = zor::Charset::kCp437;  return true; }
@@ -876,6 +981,14 @@ int wmain(int argc, wchar_t** argv) {
   if (options.command == L"version" || options.command == L"--version") {
     zor::Console::Out().Line(L"Zor " + std::wstring(kVersion));
     return 0;
+  }
+
+  // Единственная команда, которая работает не с архивом, а с системой.
+  if (options.command == L"assoc") {
+    std::vector<std::wstring> words;
+    if (!options.archive.empty()) words.push_back(options.archive);
+    words.insert(words.end(), options.inputs.begin(), options.inputs.end());
+    return CommandAssoc(words);
   }
 
   if (options.archive.empty()) {

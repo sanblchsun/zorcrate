@@ -248,7 +248,13 @@ if(WIN32)
 
   string(REPLACE "." "," ZOR_VERSION_COMMAS "${PROJECT_VERSION},0")
   set(ZOR_VERSION "${PROJECT_VERSION}")
-  set(ZOR_ICON "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/zor.ico")
+  # Значки: zor.ico — сама программа, остальные — форматы архивов.
+  # Рисует их scripts/make-icons.py, см. README.
+  set(ZOR_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/icons")
+  set(ZOR_ICON_FILES)
+  foreach(name IN ITEMS zor zip 7z rar tar iso cab)
+    list(APPEND ZOR_ICON_FILES "${ZOR_ICON_DIR}/${name}.ico")
+  endforeach()
 
   # Значок и манифест упомянуты внутри .rc, а их CMake не видит: он
   # разбирает #include, но не ICON и не строку с манифестом. Без явной
@@ -259,14 +265,16 @@ if(WIN32)
   configure_file(src/gui/zor-gui.rc.in "${CMAKE_CURRENT_BINARY_DIR}/zor-gui.rc"
                  @ONLY)
   set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/zor-gui.rc"
-               APPEND PROPERTY OBJECT_DEPENDS "${ZOR_ICON}" "${ZOR_MANIFEST}"
-               "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/resource.h")
+               APPEND PROPERTY OBJECT_DEPENDS ${ZOR_ICON_FILES} "${ZOR_MANIFEST}"
+               "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/resource.h"
+               "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/win/icon_ids.h")
 
   set(ZOR_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/zor-cli.manifest")
   configure_file(src/cli/zor-cli.rc.in "${CMAKE_CURRENT_BINARY_DIR}/zor-cli.rc"
                  @ONLY)
   set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/zor-cli.rc"
-               APPEND PROPERTY OBJECT_DEPENDS "${ZOR_ICON}" "${ZOR_MANIFEST}")
+               APPEND PROPERTY OBJECT_DEPENDS "${ZOR_ICON_DIR}/zor.ico"
+               "${ZOR_MANIFEST}")
 endif()
 
 # --------------------------------------------------------------------------
@@ -278,6 +286,7 @@ if(WIN32)
     src/platform/win/fs.cpp
     src/platform/win/console.cpp
     src/platform/win/disk_sink.cpp
+    src/platform/win/assoc.cpp
   )
 
   target_compile_definitions(zor_platform PUBLIC
@@ -288,7 +297,9 @@ if(WIN32)
     _WIN32_WINNT=0x0601   # минимальная поддерживаемая система — Windows 7
   )
 
-  target_link_libraries(zor_platform PUBLIC zor_core)
+  # shell32 — оповещение Проводника о смене значков, shlwapi — опрос
+  # того, чем файл открывается сейчас; и то и другое нужно команде assoc.
+  target_link_libraries(zor_platform PUBLIC zor_core shell32 shlwapi)
 
   # ----------------------------------------------------------------------
   # Графическая программа
@@ -299,6 +310,7 @@ if(WIN32)
     src/gui/dpi.cpp
     src/gui/dialog_builder.cpp
     src/gui/create_dialog.cpp
+    src/gui/assoc_dialog.cpp
     src/gui/progress_dialog.cpp
     src/gui/password_dialog.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/zor-gui.rc"

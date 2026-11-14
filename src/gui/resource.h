@@ -2,9 +2,9 @@
 
 #pragma once
 
-// Значок программы. Номер 1 обязателен: значок с наименьшим номером
-// Проводник показывает как значок самого файла.
-#define IDI_ZOR 1
+// Значки программы и форматов лежат отдельно: на них ссылается не
+// только файл ресурсов, но и запись об ассоциациях в реестре.
+#include "platform/win/icon_ids.h"
 
 // Меню
 #define IDM_FILE_OPEN        101
@@ -16,6 +16,7 @@
 #define IDM_ACTION_EXTRACT_TO 202
 #define IDM_ACTION_TEST      203
 #define IDM_VIEW_UP          301
+#define IDM_TOOLS_ASSOC      351
 #define IDM_HELP_ABOUT       401
 
 // Дочерние окна
@@ -38,6 +39,10 @@
 #define IDC_ASK_ENTRY        2201
 #define IDC_ASK_PASSWORD     2202
 #define IDC_ASK_SHOW         2203
+
+// Диалог связи форматов с Zor: отметки идут подряд, по одной на формат
+// из zor::win::KnownFormats().
+#define IDC_ASSOC_FIRST      2301
 
 // Окно хода выполнения
 #define IDC_PROGRESS_BAR     2101

@@ -1,0 +1,119 @@
+#include "assoc_dialog.h"
+
+#include <string>
+#include <vector>
+
+#include "dialog_builder.h"
+#include "platform/win/assoc.h"
+#include "platform/win/fs.h"
+#include "resource.h"
+
+namespace zor::gui {
+namespace {
+
+int CheckBoxId(size_t index) {
+  return IDC_ASSOC_FIRST + static_cast<int>(index);
+}
+
+// Применяет отметки: связывает отмеченное, отменяет снятое. Два списка,
+// а не один, потому что снятая отметка — это отдельное действие, и
+// отличить «не трогали» от «сняли» можно только сравнением с тем, что
+// было при открытии диалога.
+std::wstring Apply(HWND dialog) {
+  const auto& formats = zor::win::KnownFormats();
+  std::vector<const zor::win::FormatAssociation*> wanted;
+  std::vector<const zor::win::FormatAssociation*> unwanted;
+
+  for (size_t i = 0; i < formats.size(); ++i) {
+    if (IsDlgButtonChecked(dialog, CheckBoxId(i)) == BST_CHECKED) {
+      wanted.push_back(&formats[i]);
+    } else {
+      unwanted.push_back(&formats[i]);
+    }
+  }
+
+  if (!wanted.empty()) {
+    const zor::Status status = zor::win::RegisterFormats(wanted);
+    if (!status.ok()) return zor::win::Utf8ToWide(status.message());
+  }
+  if (!unwanted.empty()) {
+    // Снятые отменяются и тогда, когда связаны не были: лишние вызовы
+    // здесь безвредны, а проверять каждое расширение заново — лишний
+    // код ради экономии нескольких обращений к реестру.
+    const zor::Status status = zor::win::UnregisterFormats(unwanted);
+    if (!status.ok()) return zor::win::Utf8ToWide(status.message());
+  }
+  return std::wstring();
+}
+
+INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
+                                 LPARAM lparam) {
+  (void)lparam;
+  switch (message) {
+    case WM_INITDIALOG: {
+      const auto& formats = zor::win::KnownFormats();
+      for (size_t i = 0; i < formats.size(); ++i) {
+        auto state = zor::win::QueryFormat(formats[i]);
+        const bool on = state.ok() && state.value().offered;
+        CheckDlgButton(dialog, CheckBoxId(i),
+                       on ? BST_CHECKED : BST_UNCHECKED);
+      }
+      return TRUE;
+    }
+
+    case WM_COMMAND:
+      switch (LOWORD(wparam)) {
+        case IDOK: {
+          const std::wstring error = Apply(dialog);
+          if (!error.empty()) {
+            MessageBoxW(dialog, error.c_str(), L"Zor",
+                        MB_OK | MB_ICONWARNING);
+            return TRUE;   // диалог остаётся открытым
+          }
+          EndDialog(dialog, 1);
+          return TRUE;
+        }
+        case IDCANCEL:
+          EndDialog(dialog, 0);
+          return TRUE;
+        default:
+          break;
+      }
+      break;
+
+    case WM_CLOSE:
+      EndDialog(dialog, 0);
+      return TRUE;
+
+    default:
+      break;
+  }
+  return FALSE;
+}
+
+}  // namespace
+
+bool ShowAssociationsDialog(HWND parent, HINSTANCE instance) {
+  DialogBuilder builder(L"Связать форматы с Zor", 252, 128);
+
+  builder.AddStatic(
+      L"Отмеченные форматы получат значки Zor, а сам он появится в списке "
+      L"«Открыть с помощью». Открывать такие файлы сам Zor начнёт только "
+      L"после того, как вы выберете его в «Параметрах» Windows.",
+      -1, 12, 8, 228, 36);
+
+  const auto& formats = zor::win::KnownFormats();
+  for (size_t i = 0; i < formats.size(); ++i) {
+    const int column = static_cast<int>(i % 3);
+    const int row = static_cast<int>(i / 3);
+    builder.AddCheckBox(formats[i].extension, CheckBoxId(i),
+                        14 + column * 76, 52 + row * 16, 70, 12);
+  }
+
+  builder.AddButton(L"Применить", IDOK, 122, 100, 56, 14, true);
+  builder.AddButton(L"Отмена", IDCANCEL, 184, 100, 56, 14);
+
+  return builder.Show(parent, instance, DialogProcedure, 0) == 1;
+}
+
+}  // namespace zor::gui

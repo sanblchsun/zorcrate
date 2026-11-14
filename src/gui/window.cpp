@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 
+#include "assoc_dialog.h"
 #include "create_dialog.h"
 #include "password_dialog.h"
 #include "platform/win/disk_sink.h"
@@ -1215,6 +1216,10 @@ void MainWindow::Impl::OnCommand(int id) {
       NavigateUp();
       break;
 
+    case IDM_TOOLS_ASSOC:
+      ShowAssociationsDialog(window_, instance_);
+      break;
+
     case IDM_HELP_ABOUT:
       MessageBoxW(window_,
                   L"Zor 0.2.0\n\n"
@@ -1301,6 +1306,12 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
   AppendMenuW(view_menu, MF_STRING, IDM_VIEW_UP, L"На уровень &вверх\tBackspace");
   AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(view_menu),
               L"&Вид");
+
+  HMENU tools_menu = CreatePopupMenu();
+  AppendMenuW(tools_menu, MF_STRING, IDM_TOOLS_ASSOC,
+              L"&Связать форматы с Zor...");
+  AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(tools_menu),
+              L"С&ервис");
 
   HMENU help_menu = CreatePopupMenu();
   AppendMenuW(help_menu, MF_STRING, IDM_HELP_ABOUT, L"&О программе");

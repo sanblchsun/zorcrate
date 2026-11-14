@@ -14,7 +14,19 @@
 // Значок с наименьшим номером становится значком файла — тем, что
 // показывает Проводник. Значок окна и панели задач берётся из того же
 // ресурса, но отдельно: его задаёт класс окна, см. window.cpp.
-IDI_ZOR ICON "@ZOR_ICON@"
+IDI_ZOR ICON "@ZOR_ICON_DIR@/zor.ico"
+
+// Значки форматов. В самой программе они не показываются: на них
+// ссылается реестр, когда Zor связан с расширением, и рисует ими файлы
+// архивов Проводник. Лежат они внутри zor-gui.exe, а не отдельными
+// файлами, чтобы связь не рвалась от переноса программы в другой
+// каталог: достаточно связать заново, а не чинить семь путей.
+IDI_FORMAT_ZIP ICON "@ZOR_ICON_DIR@/zip.ico"
+IDI_FORMAT_7Z  ICON "@ZOR_ICON_DIR@/7z.ico"
+IDI_FORMAT_RAR ICON "@ZOR_ICON_DIR@/rar.ico"
+IDI_FORMAT_TAR ICON "@ZOR_ICON_DIR@/tar.ico"
+IDI_FORMAT_ISO ICON "@ZOR_ICON_DIR@/iso.ico"
+IDI_FORMAT_CAB ICON "@ZOR_ICON_DIR@/cab.ico"
 
 // Номер 1 обязателен: именно его система ищет в исполняемом файле.
 1 24 "@ZOR_MANIFEST@"
