@@ -36,6 +36,11 @@ std::string WideToUtf8(const std::wstring& text);
 // превращается в абсолютный.
 std::wstring ToExtendedPath(const std::wstring& path);
 
+// Каталог, в котором лежит запущенная программа. Рядом с ней ищутся
+// zor-gui.exe и zor-shell.dll: путь, записанный при установке, разошёлся
+// бы с правдой после переноса.
+std::wstring ProgramDirectory();
+
 bool IsAbsolutePath(const std::wstring& path);
 std::wstring ToAbsolutePath(const std::wstring& path);
 std::wstring JoinPath(const std::wstring& base, const std::wstring& tail);

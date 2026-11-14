@@ -43,6 +43,7 @@
 // Диалог связи форматов с Zor: отметки идут подряд, по одной на формат
 // из zor::win::KnownFormats().
 #define IDC_ASSOC_FIRST      2301
+#define IDC_SHELL_MENU       2310
 
 // Окно хода выполнения
 #define IDC_PROGRESS_BAR     2101

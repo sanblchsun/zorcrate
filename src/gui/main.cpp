@@ -1,31 +1,129 @@
 // main.cpp — точка входа графической программы.
+//
+//   zor-gui.exe <архив>              открыть
+//   zor-gui.exe --extract <архив>    распаковать, спросив куда
+//   zor-gui.exe --extract-here <а>   распаковать рядом с архивом
+//   zor-gui.exe --extract-to <а>     распаковать в папку с именем архива
+//   zor-gui.exe --test <архив>       проверить целостность
+//   zor-gui.exe --add <пути...>      диалог создания архива
+//   zor-gui.exe --add-zip <пути...>  сразу zip с предложенным именем
+//   zor-gui.exe ... --list <файл>    добавить пути из файла
+//
+// Доводы, кроме первого, подаёт расширение оболочки: пункты меню
+// Проводника запускают эту же программу.
 
 #include <windows.h>
 #include <shellapi.h>
 
 #include <string>
+#include <vector>
 
 #include "window.h"
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
+namespace {
+
+// Читает список путей из файла в UTF-16 и удаляет его.
+//
+// Так приходит выделение, не умещающееся в командную строку: её предел —
+// 32767 знаков, а тысяча файлов его переполняет. Файл временный, и ждать
+// от него больших объёмов не приходится.
+std::vector<std::wstring> ReadListFile(const std::wstring& path) {
+  std::vector<std::wstring> paths;
+
+  HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                            nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                            nullptr);
+  if (file == INVALID_HANDLE_VALUE) return paths;
+
+  LARGE_INTEGER size = {};
+  std::wstring text;
+  if (GetFileSizeEx(file, &size) && size.QuadPart > 0 &&
+      size.QuadPart < 64 * 1024 * 1024) {
+    std::vector<wchar_t> buffer(
+        static_cast<size_t>(size.QuadPart) / sizeof(wchar_t));
+    DWORD read = 0;
+    if (ReadFile(file, buffer.data(),
+                 static_cast<DWORD>(buffer.size() * sizeof(wchar_t)), &read,
+                 nullptr)) {
+      text.assign(buffer.data(), read / sizeof(wchar_t));
+    }
+  }
+  CloseHandle(file);
+  DeleteFileW(path.c_str());
+
+  size_t start = 0;
+  if (!text.empty() && text[0] == 0xFEFF) start = 1;   // метка порядка байт
+
+  while (start < text.size()) {
+    size_t end = text.find(L'\n', start);
+    if (end == std::wstring::npos) end = text.size();
+    std::wstring line = text.substr(start, end - start);
+    while (!line.empty() && (line.back() == L'\r' || line.back() == L'\n')) {
+      line.pop_back();
+    }
+    if (!line.empty()) paths.push_back(line);
+    start = end + 1;
+  }
+  return paths;
+}
+
+zor::gui::StartupRequest ParseCommandLine() {
+  using zor::gui::StartupAction;
+  zor::gui::StartupRequest request;
+
   // Командная строка разбирается штатным средством системы, а не вручную.
   //
   // Самодельный разбор спотыкается на кавычках вокруг путей с пробелами,
   // на экранировании и на лишних пробелах, которые добавляют разные
   // способы запуска. Именно так программа и не открывала файл, переданный
   // ей из оболочки.
-  std::wstring archive_path;
+  int count = 0;
+  LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &count);
+  if (arguments == nullptr) return request;
 
-  int argument_count = 0;
-  LPWSTR* arguments = CommandLineToArgvW(GetCommandLineW(), &argument_count);
-  if (arguments != nullptr) {
-    // Первый элемент — путь к самой программе.
-    if (argument_count > 1) archive_path = arguments[1];
-    LocalFree(arguments);
+  std::vector<std::wstring> paths;
+  // Первый элемент — путь к самой программе.
+  for (int i = 1; i < count; ++i) {
+    const std::wstring argument = arguments[i];
+
+    if (argument == L"--extract") {
+      request.action = StartupAction::kExtractAsk;
+    } else if (argument == L"--extract-here") {
+      request.action = StartupAction::kExtractHere;
+    } else if (argument == L"--extract-to") {
+      request.action = StartupAction::kExtractTo;
+    } else if (argument == L"--test") {
+      request.action = StartupAction::kTest;
+    } else if (argument == L"--add") {
+      request.action = StartupAction::kCreate;
+    } else if (argument == L"--add-zip") {
+      request.action = StartupAction::kCreateZip;
+    } else if (argument == L"--list" && i + 1 < count) {
+      const std::vector<std::wstring> listed = ReadListFile(arguments[++i]);
+      paths.insert(paths.end(), listed.begin(), listed.end());
+    } else {
+      paths.push_back(argument);
+    }
   }
+  LocalFree(arguments);
 
+  switch (request.action) {
+    case StartupAction::kCreate:
+    case StartupAction::kCreateZip:
+      request.sources = std::move(paths);
+      break;
+    default:
+      if (!paths.empty()) request.archive = paths.front();
+      break;
+  }
+  return request;
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
   zor::gui::MainWindow window;
-  if (!window.Create(instance, show_command, archive_path)) {
+  if (!window.Create(instance, show_command, ParseCommandLine())) {
     MessageBoxW(nullptr, L"Не удалось создать окно программы.", L"Zor",
                 MB_OK | MB_ICONERROR);
     return 1;

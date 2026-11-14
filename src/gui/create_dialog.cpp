@@ -3,6 +3,7 @@
 #include <commdlg.h>
 
 #include "dialog_builder.h"
+#include "platform/win/fs.h"
 #include "resource.h"
 
 namespace zor::gui {
@@ -36,7 +37,10 @@ std::wstring GetText(HWND dialog, int id) {
   return text;
 }
 
-// Предлагает имя архива по тому, что в него кладут.
+}  // namespace
+
+// Предлагает имя архива по тому, что в него кладут: для одного объекта —
+// по его имени, для нескольких — по имени папки, в которой они лежат.
 std::wstring SuggestArchiveName(const std::vector<std::wstring>& sources) {
   if (sources.empty()) return L"архив.zip";
 
@@ -46,19 +50,31 @@ std::wstring SuggestArchiveName(const std::vector<std::wstring>& sources) {
   }
 
   const size_t slash = base.find_last_of(L"\\/");
-  std::wstring name = slash == std::wstring::npos ? base
-                                                  : base.substr(slash + 1);
+  const std::wstring directory =
+      slash == std::wstring::npos ? std::wstring() : base.substr(0, slash + 1);
+  std::wstring name =
+      slash == std::wstring::npos ? base : base.substr(slash + 1);
 
-  // У файла отбрасываем расширение: «отчёт.docx» превращается в «отчёт.zip».
-  if (sources.size() == 1) {
+  if (sources.size() > 1) {
+    std::wstring parent = directory;
+    while (!parent.empty() && (parent.back() == L'\\' || parent.back() == L'/')) {
+      parent.pop_back();
+    }
+    const size_t up = parent.find_last_of(L"\\/");
+    name = up == std::wstring::npos ? parent : parent.substr(up + 1);
+    // В корне диска папки нет, и «C:.zip» никуда не годится.
+    if (name.empty() || name.back() == L':') name = L"архив";
+  } else if (!win::IsDirectory(base)) {
+    // У файла расширение отбрасывается: «отчёт.docx» даёт «отчёт.zip».
+    // У папки отбрасывать нечего, а точка в её имени — часть имени.
     const size_t dot = name.find_last_of(L'.');
     if (dot != std::wstring::npos && dot > 0) name = name.substr(0, dot);
   }
 
-  const std::wstring directory =
-      slash == std::wstring::npos ? std::wstring() : base.substr(0, slash + 1);
   return directory + name + L".zip";
 }
+
+namespace {
 
 INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
                                  LPARAM lparam) {

@@ -16,52 +16,26 @@ bool HasExtendedPrefix(const std::wstring& path) {
   return path.size() >= 4 && path.compare(0, 4, kExtendedPrefix) == 0;
 }
 
-// Имена устройств DOS заняты на любом уровне вложенности: файл "aux.txt"
-// создать нельзя, потому что Windows видит в нём устройство AUX.
-bool IsReservedDeviceName(const std::wstring& component) {
-  // Проверяется часть до первой точки: "con.txt" так же запрещён, как "con".
-  std::wstring stem = component.substr(0, component.find(L'.'));
-  std::transform(stem.begin(), stem.end(), stem.begin(),
-                 [](wchar_t c) { return static_cast<wchar_t>(std::towupper(c)); });
-
-  static const wchar_t* const kNames[] = {
-      L"CON", L"PRN", L"AUX", L"NUL",
-      L"COM1", L"COM2", L"COM3", L"COM4", L"COM5",
-      L"COM6", L"COM7", L"COM8", L"COM9",
-      L"LPT1", L"LPT2", L"LPT3", L"LPT4", L"LPT5",
-      L"LPT6", L"LPT7", L"LPT8", L"LPT9",
-      // Добавлены в более новых версиях Windows.
-      L"CONIN$", L"CONOUT$",
-  };
-
-  for (const wchar_t* name : kNames) {
-    if (stem == name) return true;
-  }
-  return false;
-}
-
-bool IsInvalidNameChar(wchar_t c) {
-  // ':' обрабатывается отдельно (альтернативные потоки NTFS),
-  // слэши отдельно (разделители).
-  if (c < 0x20) return true;  // управляющие символы
-  switch (c) {
-    case L'<':
-    case L'>':
-    case L'"':
-    case L'|':
-    case L'?':
-    case L'*':
-      return true;
-    default:
-      return false;
-  }
-}
-
 }  // namespace
 
 // --------------------------------------------------------------------------
 // Пути файловой системы
 // --------------------------------------------------------------------------
+
+std::wstring ProgramDirectory() {
+  std::wstring buffer(MAX_PATH, L'\0');
+  for (;;) {
+    const DWORD written = GetModuleFileNameW(nullptr, buffer.data(),
+                                             static_cast<DWORD>(buffer.size()));
+    if (written == 0) return std::wstring();
+    if (written < buffer.size()) {
+      buffer.resize(written);
+      break;
+    }
+    buffer.resize(buffer.size() * 2);
+  }
+  return ParentDirectory(buffer);
+}
 
 bool IsAbsolutePath(const std::wstring& path) {
   if (path.size() >= 2 && path[1] == L':') return true;      // C:\...

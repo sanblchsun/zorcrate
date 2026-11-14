@@ -115,7 +115,7 @@ bool AskForDirectory(HWND owner, const std::wstring& title,
 class MainWindow::Impl {
  public:
   bool Create(HINSTANCE instance, int show_command,
-              const std::wstring& archive_path);
+              const StartupRequest& request);
   int RunMessageLoop();
 
  private:
@@ -153,8 +153,12 @@ class MainWindow::Impl {
   void NavigateTo(const std::string& directory);
   void NavigateUp();
   void ExtractSelected(bool ask_destination);
+  void ExtractTo(const std::wstring& destination);
   void TestArchive();
   void CreateArchive(const std::vector<std::wstring>& sources);
+  void CreateArchiveWith(const std::vector<std::wstring>& sources,
+                         const CreateArchiveRequest& request);
+  void RunStartupAction(const StartupRequest& request);
   void CreateFromFolder();
   void CreateFromFiles();
   void UpdateStatus(const std::wstring& text);
@@ -172,6 +176,11 @@ class MainWindow::Impl {
   // каждый из них иначе взял бы системный растровый, который не
   // масштабируется и выглядит как в девяностые.
   int dpi_ = kBaseDpi;
+  // Запущено из меню Проводника: окна не видно, и сообщать об успехе
+  // нечем — да и незачем. Распакованные файлы на месте, это и есть
+  // ответ; окно с итогом пришлось бы закрывать вручную после каждого
+  // действия, а их бывает по десятку подряд.
+  bool interactive_ = true;
   HFONT font_ = nullptr;
 
   std::wstring archive_path_;
@@ -748,6 +757,19 @@ void MainWindow::Impl::ExtractSelected(bool ask_destination) {
       !AskForDirectory(window_, L"Куда распаковать", &destination)) {
     return;
   }
+  ExtractTo(destination);
+}
+
+// Распаковка в заданный каталог. Выделенное в списке — или весь архив,
+// если не выделено ничего: так же работает и запуск из меню Проводника,
+// где никакого списка нет.
+void MainWindow::Impl::ExtractTo(const std::wstring& destination) {
+  if (archive_ == nullptr) return;
+
+  if (!win::CreateDirectories(destination)) {
+    ShowError(L"Не удалось создать папку:\n" + destination);
+    return;
+  }
 
   // Что распаковывать: выделенное либо весь архив.
   std::vector<size_t> indices;
@@ -828,7 +850,19 @@ void MainWindow::Impl::ExtractSelected(bool ask_destination) {
                std::to_wstring(report.adjusted_paths.size()) +
                L" (небезопасные пути)";
   }
-  MessageBoxW(window_, message.c_str(), kAppTitle, MB_OK | MB_ICONINFORMATION);
+  if (interactive_) {
+    MessageBoxW(window_, message.c_str(), kAppTitle,
+                MB_OK | MB_ICONINFORMATION);
+  }
+}
+
+// Папка для «Извлечь в «имя»»: рядом с архивом и с его именем без
+// расширения. То же имя показывает и пункт меню Проводника.
+static std::wstring ExtractionFolder(const std::wstring& archive) {
+  std::wstring name = win::FileName(archive);
+  const size_t dot = name.find_last_of(L'.');
+  if (dot != std::wstring::npos && dot > 0) name = name.substr(0, dot);
+  return win::JoinPath(win::ParentDirectory(archive), name);
 }
 
 // Выбран ли формат 7z: судим по расширению имени, как это делает и
@@ -846,6 +880,15 @@ void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
 
   CreateArchiveRequest request;
   if (!ShowCreateArchiveDialog(window_, instance_, sources, &request)) return;
+  CreateArchiveWith(sources, request);
+}
+
+// Создание архива по готовому решению. Отдельно от диалога потому, что
+// из меню Проводника «Добавить в «фото.zip»» диалога нет вовсе.
+void MainWindow::Impl::CreateArchiveWith(
+    const std::vector<std::wstring>& sources,
+    const CreateArchiveRequest& request) {
+  if (sources.empty()) return;
 
   auto output = win::CreateSeekableFileWriter(request.archive_path);
   if (!output.ok()) {
@@ -1075,6 +1118,13 @@ void MainWindow::Impl::CreateArchive(const std::vector<std::wstring>& sources) {
   }
   message += L"\n\n" + request.archive_path;
 
+  // Запущенной из меню Проводника спрашивать некого: окна не видно, а
+  // вопрос всё равно ждал бы ответа — программа просто повисла бы.
+  if (!interactive_) {
+    UpdateStatus(message);
+    return;
+  }
+
   if (MessageBoxW(window_, (message + L"\n\nОткрыть его?").c_str(), kAppTitle,
                   MB_YESNO | MB_ICONINFORMATION) == IDYES) {
     OpenArchive(request.archive_path);
@@ -1235,8 +1285,51 @@ void MainWindow::Impl::OnCommand(int id) {
 
 // --------------------------------------------------------------------------
 
+// Действие, заданное при запуске: приходит из контекстного меню
+// Проводника. Окно при этом не показано, и видно только ход работы.
+void MainWindow::Impl::RunStartupAction(const StartupRequest& request) {
+  switch (request.action) {
+    case StartupAction::kOpen:
+      return;
+
+    case StartupAction::kCreate:
+      CreateArchive(request.sources);
+      return;
+
+    case StartupAction::kCreateZip: {
+      CreateArchiveRequest create;
+      create.archive_path = SuggestArchiveName(request.sources);
+      CreateArchiveWith(request.sources, create);
+      return;
+    }
+
+    default:
+      break;
+  }
+
+  if (request.archive.empty()) return;
+  if (!OpenArchive(request.archive)) return;
+
+  switch (request.action) {
+    case StartupAction::kExtractAsk:
+      ExtractSelected(true);
+      break;
+    case StartupAction::kExtractHere:
+      ExtractTo(win::ParentDirectory(archive_path_));
+      break;
+    case StartupAction::kExtractTo:
+      ExtractTo(ExtractionFolder(archive_path_));
+      break;
+    case StartupAction::kTest:
+      TestArchive();
+      break;
+    default:
+      break;
+  }
+}
+
 bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
-                              const std::wstring& archive_path) {
+                              const StartupRequest& request) {
   instance_ = instance;
 
   INITCOMMONCONTROLSEX controls = {};
@@ -1331,18 +1424,28 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
   }
 
+  // Окно показывается только при обычном запуске. Для действий из меню
+  // Проводника оно нужно лишь как хозяин окон хода работы: показывать
+  // пустой список файлов, пока идёт распаковка, незачем.
+  if (request.action != StartupAction::kOpen) {
+    interactive_ = false;
+    RunStartupAction(request);
+    PostMessageW(window_, WM_CLOSE, 0, 0);
+    return true;
+  }
+
   ShowWindow(window_, show_command);
   UpdateWindow(window_);
 
-  if (!archive_path.empty()) {
+  if (!request.archive.empty()) {
     // Переданный путь может быть и архивом, и тем, что нужно в архив
-    // положить: так программа работает при перетаскивании на ярлык и из
-    // контекстного меню проводника.
-    auto info = win::QueryFileInfo(archive_path);
+    // положить: так программа работает при перетаскивании на ярлык и при
+    // открытии файла из Проводника.
+    auto info = win::QueryFileInfo(request.archive);
     const bool is_directory = info.ok() && info.value().is_directory;
 
-    if (is_directory || !OpenArchive(archive_path, false)) {
-      CreateArchive({archive_path});
+    if (is_directory || !OpenArchive(request.archive, false)) {
+      CreateArchive({request.archive});
     }
   }
   return true;
@@ -1368,8 +1471,8 @@ MainWindow::MainWindow() : impl_(std::make_unique<Impl>()) {}
 MainWindow::~MainWindow() = default;
 
 bool MainWindow::Create(HINSTANCE instance, int show_command,
-                        const std::wstring& archive_path) {
-  return impl_->Create(instance, show_command, archive_path);
+                        const StartupRequest& request) {
+  return impl_->Create(instance, show_command, request);
 }
 
 int MainWindow::RunMessageLoop() { return impl_->RunMessageLoop(); }

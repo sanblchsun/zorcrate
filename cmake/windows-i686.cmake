@@ -22,6 +22,11 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
 set(CMAKE_EXE_LINKER_FLAGS_INIT "-static")
+# То же и для библиотек: zor-shell.dll иначе тянет за собой libc++.dll и
+# libunwind.dll, которых на машине пользователя нет. Проводник такую
+# библиотеку просто не загрузит, и команды в меню не появятся — ни
+# ошибки, ни пустого пункта, ничего.
+set(CMAKE_SHARED_LINKER_FLAGS_INIT "-static")
 
 find_program(ZOR_WINE wine)
 if(ZOR_WINE)

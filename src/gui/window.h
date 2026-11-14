@@ -18,6 +18,25 @@
 
 namespace zor::gui {
 
+// Что программа должна сделать сразу после запуска. Обычный запуск —
+// kOpen; остальное приходит из контекстного меню Проводника, и окно
+// тогда не показывается вовсе: видно только ход работы.
+enum class StartupAction {
+  kOpen,
+  kExtractAsk,    // спросить, куда
+  kExtractHere,   // рядом с архивом
+  kExtractTo,     // в папку с именем архива
+  kTest,
+  kCreate,        // диалог создания архива
+  kCreateZip,     // сразу zip с предложенным именем
+};
+
+struct StartupRequest {
+  StartupAction action = StartupAction::kOpen;
+  std::wstring archive;                // для действий над архивом
+  std::vector<std::wstring> sources;   // для создания
+};
+
 class MainWindow {
  public:
   MainWindow();
@@ -26,9 +45,9 @@ class MainWindow {
   MainWindow(const MainWindow&) = delete;
   MainWindow& operator=(const MainWindow&) = delete;
 
-  // Создаёт окно. archive_path — архив, открываемый сразу при запуске.
+  // Создаёт окно и выполняет действие, заданное при запуске.
   bool Create(HINSTANCE instance, int show_command,
-              const std::wstring& archive_path);
+              const StartupRequest& request);
 
   // Цикл обработки сообщений. Возвращает код выхода программы.
   int RunMessageLoop();

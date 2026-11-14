@@ -275,6 +275,9 @@ if(WIN32)
   set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/zor-cli.rc"
                APPEND PROPERTY OBJECT_DEPENDS "${ZOR_ICON_DIR}/zor.ico"
                "${ZOR_MANIFEST}")
+
+  configure_file(src/shell/zor-shell.rc.in
+                 "${CMAKE_CURRENT_BINARY_DIR}/zor-shell.rc" @ONLY)
 endif()
 
 # --------------------------------------------------------------------------
@@ -287,6 +290,8 @@ if(WIN32)
     src/platform/win/console.cpp
     src/platform/win/disk_sink.cpp
     src/platform/win/assoc.cpp
+    src/platform/win/registry.cpp
+    src/shell/registration.cpp
   )
 
   target_compile_definitions(zor_platform PUBLIC
@@ -322,6 +327,26 @@ if(WIN32)
     target_compile_options(zor_gui PRIVATE -municode)
     target_link_options(zor_gui PRIVATE -municode)
   endif()
+
+  # ----------------------------------------------------------------------
+  # Расширение оболочки: команды Zor в контекстном меню Проводника
+  #
+  # Отдельная библиотека потому, что иначе нельзя: Проводник загружает
+  # обработчик меню внутрь себя. Поэтому она не зависит ни от ядра, ни от
+  # платформенного слоя — всю работу делает zor-gui.exe, которую она
+  # запускает.
+  # ----------------------------------------------------------------------
+  add_library(zor_shell SHARED
+    src/shell/dll.cpp
+    src/shell/commands.cpp
+    src/shell/zor-shell.def
+    "${CMAKE_CURRENT_BINARY_DIR}/zor-shell.rc"
+  )
+  set_target_properties(zor_shell PROPERTIES OUTPUT_NAME "zor-shell" PREFIX "")
+  target_include_directories(zor_shell PRIVATE src)
+  target_link_libraries(zor_shell PRIVATE zor_options shlwapi ole32 uuid)
+  target_compile_definitions(zor_shell PRIVATE
+    UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0601)
 
   add_executable(zor_cli
     src/cli/main.cpp

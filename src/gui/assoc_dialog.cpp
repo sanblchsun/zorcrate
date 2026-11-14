@@ -1,11 +1,14 @@
 #include "assoc_dialog.h"
 
+#include <shellapi.h>
+
 #include <string>
 #include <vector>
 
 #include "dialog_builder.h"
 #include "platform/win/assoc.h"
 #include "platform/win/fs.h"
+#include "shell/registration.h"
 #include "resource.h"
 
 namespace zor::gui {
@@ -13,6 +16,39 @@ namespace {
 
 int CheckBoxId(size_t index) {
   return IDC_ASSOC_FIRST + static_cast<int>(index);
+}
+
+// Ставит или снимает команды меню.
+//
+// Они записываются на всю машину и требуют прав администратора, которых
+// у окна нет и быть не должно. Поэтому их ставит консольная программа,
+// запущенная с повышением прав: согласие спрашивает сама система, а не
+// мы, и отказ — это просто отказ, а не ошибка.
+std::wstring ApplyMenu(HWND dialog, bool enable) {
+  const std::wstring cli =
+      zor::win::JoinPath(zor::win::ProgramDirectory(), L"zor.exe");
+  if (!zor::win::PathExists(cli)) {
+    return L"рядом с программой нет zor.exe: команды меню ставит она";
+  }
+
+  SHELLEXECUTEINFOW info = {};
+  info.cbSize = sizeof(info);
+  info.fMask = SEE_MASK_NOCLOSEPROCESS;
+  info.hwnd = dialog;
+  info.lpVerb = L"runas";
+  info.lpFile = cli.c_str();
+  info.lpParameters = enable ? L"menu on" : L"menu off";
+  info.nShow = SW_HIDE;
+
+  if (!ShellExecuteExW(&info)) {
+    if (GetLastError() == ERROR_CANCELLED) return std::wstring();
+    return L"не удалось запросить права администратора";
+  }
+  if (info.hProcess != nullptr) {
+    WaitForSingleObject(info.hProcess, 60000);
+    CloseHandle(info.hProcess);
+  }
+  return std::wstring();
 }
 
 // Применяет отметки: связывает отмеченное, отменяет снятое. Два списка,
@@ -43,6 +79,15 @@ std::wstring Apply(HWND dialog) {
     const zor::Status status = zor::win::UnregisterFormats(unwanted);
     if (!status.ok()) return zor::win::Utf8ToWide(status.message());
   }
+
+  // Команды в меню Проводника — дело отдельное от значков, но живут в
+  // том же окне: человеку это одна настройка «как Zor встроен в систему».
+  const bool menu =
+      IsDlgButtonChecked(dialog, IDC_SHELL_MENU) == BST_CHECKED;
+  if (menu != zor::shell::MenuRegistered()) {
+    const std::wstring failure = ApplyMenu(dialog, menu);
+    if (!failure.empty()) return failure;
+  }
   return std::wstring();
 }
 
@@ -58,6 +103,9 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
         CheckDlgButton(dialog, CheckBoxId(i),
                        on ? BST_CHECKED : BST_UNCHECKED);
       }
+      CheckDlgButton(dialog, IDC_SHELL_MENU,
+                     zor::shell::MenuRegistered() ? BST_CHECKED
+                                                  : BST_UNCHECKED);
       return TRUE;
     }
 
@@ -94,7 +142,7 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
 }  // namespace
 
 bool ShowAssociationsDialog(HWND parent, HINSTANCE instance) {
-  DialogBuilder builder(L"Связать форматы с Zor", 252, 128);
+  DialogBuilder builder(L"Связать форматы с Zor", 252, 152);
 
   builder.AddStatic(
       L"Отмеченные форматы получат значки Zor, а сам он появится в списке "
@@ -110,8 +158,15 @@ bool ShowAssociationsDialog(HWND parent, HINSTANCE instance) {
                         14 + column * 76, 52 + row * 16, 70, 12);
   }
 
-  builder.AddButton(L"Применить", IDOK, 122, 100, 56, 14, true);
-  builder.AddButton(L"Отмена", IDCANCEL, 184, 100, 56, 14);
+  builder.AddCheckBox(L"Команды Zor в контекстном меню Проводника",
+                      IDC_SHELL_MENU, 14, 92, 226, 12);
+  builder.AddStatic(
+      L"Пункт «Zor»: открыть, извлечь, добавить в архив. Ставится на всю "
+      L"машину, поэтому система спросит права администратора.",
+      -1, 24, 106, 216, 20);
+
+  builder.AddButton(L"Применить", IDOK, 122, 124, 56, 14, true);
+  builder.AddButton(L"Отмена", IDCANCEL, 184, 124, 56, 14);
 
   return builder.Show(parent, instance, DialogProcedure, 0) == 1;
 }

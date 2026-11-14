@@ -7,6 +7,7 @@
 
 #include "platform/win/fs.h"
 #include "platform/win/icon_ids.h"
+#include "platform/win/registry.h"
 
 namespace zor::win {
 namespace {
@@ -19,93 +20,6 @@ constexpr wchar_t kApplication[] =
 constexpr wchar_t kCapabilities[] = L"Software\\Zor\\Capabilities";
 constexpr wchar_t kRegistered[] = L"Software\\RegisteredApplications";
 constexpr wchar_t kAppName[] = L"Zor";
-
-Status RegistryError(const char* what, const std::wstring& subkey,
-                     LSTATUS code) {
-  return Fail(Error::kInternal,
-              std::string(what) + " HKCU\\" + WideToUtf8(subkey) + ": ошибка " +
-                  std::to_string(code));
-}
-
-// Записывает строку; name == nullptr — значение по умолчанию раздела.
-Status SetValue(const std::wstring& subkey, const wchar_t* name,
-                const std::wstring& value) {
-  HKEY key = nullptr;
-  LSTATUS code =
-      RegCreateKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, nullptr,
-                      REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &key,
-                      nullptr);
-  if (code != ERROR_SUCCESS) return RegistryError("не создан раздел", subkey, code);
-
-  const DWORD bytes =
-      static_cast<DWORD>((value.size() + 1) * sizeof(wchar_t));
-  code = RegSetValueExW(key, name, 0, REG_SZ,
-                        reinterpret_cast<const BYTE*>(value.c_str()), bytes);
-  RegCloseKey(key);
-  if (code != ERROR_SUCCESS) {
-    return RegistryError("не записано значение в", subkey, code);
-  }
-  return Status::Ok();
-}
-
-bool GetValue(HKEY root, const std::wstring& subkey, const wchar_t* name,
-              std::wstring* out) {
-  DWORD bytes = 0;
-  if (RegGetValueW(root, subkey.c_str(), name, RRF_RT_REG_SZ, nullptr, nullptr,
-                   &bytes) != ERROR_SUCCESS) {
-    return false;
-  }
-  std::wstring buffer(bytes / sizeof(wchar_t) + 1, L'\0');
-  if (RegGetValueW(root, subkey.c_str(), name, RRF_RT_REG_SZ, nullptr,
-                   buffer.data(), &bytes) != ERROR_SUCCESS) {
-    return false;
-  }
-  buffer.resize(wcslen(buffer.c_str()));
-  if (out != nullptr) *out = buffer;
-  return true;
-}
-
-bool KeyExists(const std::wstring& subkey) {
-  HKEY key = nullptr;
-  if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, KEY_READ, &key) !=
-      ERROR_SUCCESS) {
-    return false;
-  }
-  RegCloseKey(key);
-  return true;
-}
-
-// Раздел без значений и без вложенных разделов. Нужно при отмене связи:
-// в «.zip» могли оказаться настройки других программ, и удалять его
-// целиком нельзя — только опустевший.
-bool KeyIsEmpty(const std::wstring& subkey) {
-  HKEY key = nullptr;
-  if (RegOpenKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, KEY_READ, &key) !=
-      ERROR_SUCCESS) {
-    return true;  // раздела нет — считаем пустым
-  }
-  DWORD subkeys = 0;
-  DWORD values = 0;
-  const LSTATUS code =
-      RegQueryInfoKeyW(key, nullptr, nullptr, nullptr, &subkeys, nullptr,
-                       nullptr, &values, nullptr, nullptr, nullptr, nullptr);
-  RegCloseKey(key);
-  return code == ERROR_SUCCESS && subkeys == 0 && values == 0;
-}
-
-void DeleteEmptyKey(const std::wstring& subkey) {
-  if (KeyIsEmpty(subkey)) {
-    ZOR_UNUSED_OK(RegDeleteKeyW(HKEY_CURRENT_USER, subkey.c_str()));
-  }
-}
-
-// Проводник держит значки и сведения о типах в своём кэше и о записи в
-// реестр сам не узнаёт: без этого вызова значок появится лишь после
-// перезапуска Проводника.
-void NotifyChanged() {
-  SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST | SHCNF_FLUSH, nullptr,
-                 nullptr);
-}
 
 std::wstring IconReference(const std::wstring& gui, int icon) {
   // Отрицательное число — номер ресурса, а не порядковый номер значка
@@ -140,14 +54,14 @@ std::wstring CurrentHandler(const wchar_t* extension) {
 // пользователя перекрыла бы его, то есть как раз перехватила.
 std::wstring AssignedType(const FormatAssociation& format) {
   std::wstring type;
-  if (GetValue(HKEY_CURRENT_USER, std::wstring(kClasses) + format.extension,
+  if (RegGetString(HKEY_CURRENT_USER, std::wstring(kClasses) + format.extension,
                nullptr, &type) &&
       !type.empty()) {
     return type;
   }
   type.clear();
   ZOR_UNUSED_OK(
-      GetValue(HKEY_CLASSES_ROOT, format.extension, nullptr, &type));
+      RegGetString(HKEY_CLASSES_ROOT, format.extension, nullptr, &type));
   return type;
 }
 
@@ -158,7 +72,7 @@ bool HasUserChoice(const FormatAssociation& format) {
       std::wstring(L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
                    L"\\FileExts\\") +
       format.extension + L"\\UserChoice";
-  return GetValue(HKEY_CURRENT_USER, choice, L"ProgId", nullptr);
+  return RegGetString(HKEY_CURRENT_USER, choice, L"ProgId", nullptr);
 }
 
 // Занято ли расширение кем-то: есть выбор пользователя или назначен тип
@@ -212,21 +126,12 @@ const FormatAssociation* FindFormat(const std::wstring& extension) {
 }
 
 Result<std::wstring> GuiExecutablePath() {
-  std::wstring buffer(MAX_PATH, L'\0');
-  for (;;) {
-    const DWORD written = GetModuleFileNameW(nullptr, buffer.data(),
-                                             static_cast<DWORD>(buffer.size()));
-    if (written == 0) {
-      return Fail(Error::kInternal, "не удалось узнать путь к программе");
-    }
-    if (written < buffer.size()) {
-      buffer.resize(written);
-      break;
-    }
-    buffer.resize(buffer.size() * 2);
+  const std::wstring directory = ProgramDirectory();
+  if (directory.empty()) {
+    return Fail(Error::kInternal, "не удалось узнать путь к программе");
   }
 
-  const std::wstring gui = JoinPath(ParentDirectory(buffer), L"zor-gui.exe");
+  const std::wstring gui = JoinPath(directory, L"zor-gui.exe");
   if (!PathExists(gui)) {
     return Fail(Error::kIoOpen,
                 "рядом с программой нет zor-gui.exe (" + WideToUtf8(gui) +
@@ -248,40 +153,40 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats) {
   // Сведения о программе целиком. По ним Zor появляется в «Параметрах»,
   // в списке приложений по умолчанию: без этого раздела пользователь не
   // может назначить его обработчиком, даже если захочет.
-  ZOR_RETURN_IF_ERROR(SetValue(kCapabilities, L"ApplicationName", kAppName));
-  ZOR_RETURN_IF_ERROR(SetValue(kCapabilities, L"ApplicationDescription",
+  ZOR_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationName", kAppName));
+  ZOR_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationDescription",
                                L"Простой бесплатный архиватор"));
   ZOR_RETURN_IF_ERROR(
-      SetValue(kCapabilities, L"ApplicationIcon", IconReference(path, IDI_ZOR)));
-  ZOR_RETURN_IF_ERROR(SetValue(kRegistered, kAppName, kCapabilities));
+      RegSetString(kCapabilities, L"ApplicationIcon", IconReference(path, IDI_ZOR)));
+  ZOR_RETURN_IF_ERROR(RegSetString(kRegistered, kAppName, kCapabilities));
 
   // Сама программа в списке «Открыть с помощью».
-  ZOR_RETURN_IF_ERROR(SetValue(kApplication, L"FriendlyAppName", kAppName));
-  ZOR_RETURN_IF_ERROR(SetValue(std::wstring(kApplication) + L"\\DefaultIcon",
+  ZOR_RETURN_IF_ERROR(RegSetString(kApplication, L"FriendlyAppName", kAppName));
+  ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) + L"\\DefaultIcon",
                                nullptr, IconReference(path, IDI_ZOR)));
-  ZOR_RETURN_IF_ERROR(SetValue(
+  ZOR_RETURN_IF_ERROR(RegSetString(
       std::wstring(kApplication) + L"\\shell\\open\\command", nullptr, command));
 
   for (const FormatAssociation* format : formats) {
     const std::wstring progid = std::wstring(kClasses) + format->progid;
-    ZOR_RETURN_IF_ERROR(SetValue(progid, nullptr, format->title));
-    ZOR_RETURN_IF_ERROR(SetValue(progid, L"FriendlyTypeName", format->title));
-    ZOR_RETURN_IF_ERROR(SetValue(progid + L"\\DefaultIcon", nullptr,
+    ZOR_RETURN_IF_ERROR(RegSetString(progid, nullptr, format->title));
+    ZOR_RETURN_IF_ERROR(RegSetString(progid, L"FriendlyTypeName", format->title));
+    ZOR_RETURN_IF_ERROR(RegSetString(progid + L"\\DefaultIcon", nullptr,
                                  IconReference(path, format->icon)));
     ZOR_RETURN_IF_ERROR(
-        SetValue(progid + L"\\shell\\open\\command", nullptr, command));
+        RegSetString(progid + L"\\shell\\open\\command", nullptr, command));
 
     // Предложение, а не назначение: имя нашего типа добавляется в список
     // OpenWithProgids, а значение по умолчанию у расширения — то самое,
     // которым и назначается обработчик, — не трогается.
     ZOR_RETURN_IF_ERROR(
-        SetValue(std::wstring(kClasses) + format->extension +
+        RegSetString(std::wstring(kClasses) + format->extension +
                      L"\\OpenWithProgids",
                  format->progid, L""));
-    ZOR_RETURN_IF_ERROR(SetValue(std::wstring(kApplication) +
+    ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) +
                                      L"\\SupportedTypes",
                                  format->extension, L""));
-    ZOR_RETURN_IF_ERROR(SetValue(std::wstring(kCapabilities) +
+    ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kCapabilities) +
                                      L"\\FileAssociations",
                                  format->extension, format->progid));
 
@@ -293,12 +198,12 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats) {
     // чужое нельзя — но и оставлять .7z безымянным файлом, который не
     // открывает никто, значило бы сделать работу наполовину.
     if (CanClaim(*format)) {
-      ZOR_RETURN_IF_ERROR(SetValue(std::wstring(kClasses) + format->extension,
+      ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kClasses) + format->extension,
                                    nullptr, format->progid));
     }
   }
 
-  NotifyChanged();
+  NotifyShellOfRegistryChange();
   return Status::Ok();
 }
 
@@ -317,7 +222,7 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
     // с тех пор достаться другой программе, и отнимать его у неё — то
     // самое поведение, от которого мы и отказались.
     std::wstring assigned;
-    if (GetValue(HKEY_CURRENT_USER, extension, nullptr, &assigned) &&
+    if (RegGetString(HKEY_CURRENT_USER, extension, nullptr, &assigned) &&
         assigned == format->progid) {
       ZOR_UNUSED_OK(
           RegDeleteKeyValueW(HKEY_CURRENT_USER, extension.c_str(), nullptr));
@@ -328,8 +233,8 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
                                      format->progid));
     // Разделы удаляются, только если опустели: в них могли оказаться
     // записи других программ.
-    DeleteEmptyKey(extension + L"\\OpenWithProgids");
-    DeleteEmptyKey(extension);
+    RegDeleteEmptyKey(extension + L"\\OpenWithProgids");
+    RegDeleteEmptyKey(extension);
 
     ZOR_UNUSED_OK(RegDeleteKeyValueW(
         HKEY_CURRENT_USER, (std::wstring(kApplication) + L"\\SupportedTypes").c_str(),
@@ -343,7 +248,8 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
   // Когда не осталось ни одного связанного расширения, убираются и
   // сведения о программе: иначе Zor останется в «Параметрах» пустой
   // строкой, которой ничего нельзя назначить.
-  if (KeyIsEmpty(std::wstring(kCapabilities) + L"\\FileAssociations")) {
+  if (RegKeyIsEmpty(HKEY_CURRENT_USER,
+                    std::wstring(kCapabilities) + L"\\FileAssociations")) {
     // RegDeleteTree с указанным именем раздела удаляет и сам раздел,
     // а не только его содержимое.
     ZOR_UNUSED_OK(RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Zor"));
@@ -351,15 +257,15 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
     ZOR_UNUSED_OK(RegDeleteTreeW(HKEY_CURRENT_USER, kApplication));
   }
 
-  NotifyChanged();
+  NotifyShellOfRegistryChange();
   return Status::Ok();
 }
 
 Result<AssociationState> QueryFormat(const FormatAssociation& format) {
   AssociationState state;
-  state.registered = KeyExists(std::wstring(kClasses) + format.progid +
+  state.registered = RegKeyExists(std::wstring(kClasses) + format.progid +
                                L"\\shell\\open\\command");
-  state.offered = GetValue(HKEY_CURRENT_USER,
+  state.offered = RegGetString(HKEY_CURRENT_USER,
                            std::wstring(kClasses) + format.extension +
                                L"\\OpenWithProgids",
                            format.progid, nullptr);

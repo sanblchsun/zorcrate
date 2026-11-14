@@ -1,0 +1,36 @@
+// Ресурсы расширения оболочки: только сведения о версии.
+//
+// Значка у библиотеки нет: показывать его негде, а в меню Проводника
+// берётся значок из zor-gui.exe. Манифеста тоже нет — манифест задаёт
+// облик и осведомлённость о масштабе для программы целиком, а библиотека
+// живёт в чужом процессе и его настройки менять не вправе.
+
+#include <windows.h>
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     @ZOR_VERSION_COMMAS@
+PRODUCTVERSION  @ZOR_VERSION_COMMAS@
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_DLL
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    // 0419 — русский язык, 04B0 — кодировка Unicode.
+    BLOCK "041904B0"
+    BEGIN
+      VALUE "CompanyName",      "Zor"
+      VALUE "FileDescription",  "Zor — команды в меню Проводника"
+      VALUE "FileVersion",      "@ZOR_VERSION@"
+      VALUE "InternalName",     "zor-shell"
+      VALUE "OriginalFilename", "zor-shell.dll"
+      VALUE "ProductName",      "Zor"
+      VALUE "ProductVersion",   "@ZOR_VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x419, 0x4B0
+  END
+END

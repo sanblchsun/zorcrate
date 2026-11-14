@@ -6,6 +6,7 @@
 //   zor a <архив> <путь...>        создать архив (zip или 7z по расширению)
 //   zor i <архив>                  сведения об архиве
 //   zor assoc [on|off] [.zip ...]  связать форматы архивов с Zor
+//   zor menu [on|off]              команды Zor в меню Проводника
 
 #include <windows.h>
 
@@ -19,6 +20,7 @@
 #include "platform/win/console.h"
 #include "platform/win/disk_sink.h"
 #include "platform/win/fs.h"
+#include "shell/registration.h"
 #include "zor/archive/dos_time.h"
 #include "zor/archive/reader.h"
 #include "zor/format/cab/cab_reader.h"
@@ -229,6 +231,7 @@ void PrintUsage() {
   out.Line(L"  zor a <архив> <путь...>        создать архив: zip или 7z");
   out.Line(L"  zor i <архив>                  сведения об архиве");
   out.Line(L"  zor assoc [on|off] [.zip ...]  связать форматы с Zor");
+  out.Line(L"  zor menu [on|off]              команды в меню Проводника");
   out.Line();
   out.Line(L"Параметры:");
   out.Line(L"  -o <каталог>      куда распаковывать (по умолчанию текущий)");
@@ -884,6 +887,52 @@ int CommandAssoc(const std::vector<std::wstring>& words) {
   return 0;
 }
 
+// --------------------------------------------------------------------------
+// Команды Zor в меню Проводника
+// --------------------------------------------------------------------------
+
+int CommandMenu(const std::vector<std::wstring>& words) {
+  auto& out = zor::Console::Out();
+  const std::wstring action = words.empty() ? std::wstring() : words[0];
+
+  if (action.empty() || action == L"show") {
+    out.Line(zor::shell::MenuRegistered()
+                 ? L"Команды Zor в меню Проводника: стоят"
+                 : L"Команды Zor в меню Проводника: не стоят");
+    auto library = zor::shell::LibraryPath();
+    if (!library.ok()) {
+      out.Line(L"Внимание: " +
+               zor::win::Utf8ToWide(library.status().message()));
+    }
+    return 0;
+  }
+
+  const bool enable = action == L"on";
+  if (!enable && action != L"off") {
+    zor::Console::Err().Line(L"ошибка: у menu бывает on, off или ничего");
+    return 2;
+  }
+
+  const zor::Status status =
+      enable ? zor::shell::RegisterMenu() : zor::shell::UnregisterMenu();
+  if (!status.ok()) {
+    zor::Console::Err().Line(L"ошибка: " +
+                             zor::win::Utf8ToWide(status.message()));
+    return 1;
+  }
+
+  if (enable) {
+    out.Line(L"Команды Zor добавлены в меню Проводника.");
+  } else {
+    // Проводник держит библиотеку загруженной, пока работает: снятые
+    // записи он перестанет читать сразу, но сам файл останется занят.
+    out.Line(L"Команды Zor убраны из меню Проводника.");
+    out.Line(L"Сама библиотека останется в памяти Проводника до его "
+             L"перезапуска.");
+  }
+  return 0;
+}
+
 bool ParseCharset(const std::wstring& name, zor::Charset* out) {
   if (name == L"utf8")   { *out = zor::Charset::kUtf8;   return true; }
   if (name == L"cp437")  { *out = zor::Charset::kCp437;  return true; }
@@ -983,12 +1032,13 @@ int wmain(int argc, wchar_t** argv) {
     return 0;
   }
 
-  // Единственная команда, которая работает не с архивом, а с системой.
-  if (options.command == L"assoc") {
+  // Команды, которые работают не с архивом, а с системой.
+  if (options.command == L"assoc" || options.command == L"menu") {
     std::vector<std::wstring> words;
     if (!options.archive.empty()) words.push_back(options.archive);
     words.insert(words.end(), options.inputs.begin(), options.inputs.end());
-    return CommandAssoc(words);
+    return options.command == L"assoc" ? CommandAssoc(words)
+                                       : CommandMenu(words);
   }
 
   if (options.archive.empty()) {
