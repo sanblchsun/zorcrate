@@ -1,0 +1,332 @@
+﻿# Проверяет установщик, программу удаления и переносимую сборку.
+#
+# Пишет в ветвь реестра всей машины и в Program Files, поэтому требует
+# прав администратора. Исходное состояние проверяется до начала: если
+# Zor на машине уже стоит, проверка отказывается работать, чтобы не
+# снести чужую установку.
+#
+#   scripts/windows/vm.sh put dist/zor-0.2.0-x86_64-setup.exe \
+#                             C:/zortest/zor-setup.exe
+#   scripts/windows/vm.sh put dist/zor-0.2.0-x86_64.zip \
+#                             C:/zortest/zor-portable.zip
+#   scripts/windows/vm.sh script tests/windows/setup-checks.ps1
+#
+# Порядок проверок повторяет жизнь программы: установка только для себя,
+# её удаление, установка для всех с командами меню, сверка переносимой
+# сборки с поставленной, удаление. Переносимый архив распаковывается
+# Expand-Archive — то есть читается чужой реализацией zip, а не нашей.
+$ErrorActionPreference = "Continue"
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+
+$setup = "C:\zortest\zor-setup.exe"
+$portableZip = "C:\zortest\zor-portable.zip"
+$sample = "C:\zortest\test.7z"
+$userDir = Join-Path $env:LOCALAPPDATA "Programs\Zor"
+$allDir = Join-Path $env:ProgramFiles "Zor"
+$portableDir = "C:\zortest\portable"
+$clsid = "{C143C3F5-18A5-4D9B-A963-EB4DFD72153C}"
+$machineKey = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Zor"
+$userKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Zor"
+$userLink = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Zor.lnk"
+$allLink = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Zor.lnk"
+$handlers = @("HKLM:\Software\Classes\*\shellex\ContextMenuHandlers\Zor",
+              "HKLM:\Software\Classes\Directory\shellex\ContextMenuHandlers\Zor")
+$payload = @("zor.exe", "zor-gui.exe", "zor-shell.dll", "zor-uninstall.exe",
+             "README.md", "LICENSE", "NOTICE", "licenses\unrar-license.txt")
+
+$passed = 0
+$failed = 0
+function Check($name, $condition, $detail = "") {
+  if ($condition) {
+    $script:passed++
+    Write-Output ("  ок      " + $name)
+  } else {
+    $script:failed++
+    Write-Output ("  ПРОВАЛ  " + $name + $(if ($detail) { " — " + $detail } else { "" }))
+  }
+}
+
+# Непременно -LiteralPath: в путях обработчиков есть раздел с именем «*»,
+# и PowerShell принимает его за образец — вместо одного значения
+# начинается перебор всех типов файлов, а их десятки тысяч.
+function RegValue($path, $name) {
+  try {
+    return (Get-ItemProperty -LiteralPath $path -Name $name `
+            -ErrorAction Stop).$name
+  } catch {
+    return $null
+  }
+}
+
+function RegDefault($path) {
+  try {
+    return (Get-ItemProperty -LiteralPath $path -ErrorAction Stop).'(default)'
+  } catch {
+    return $null
+  }
+}
+
+function RegKeyExists($path) {
+  return $null -ne (Get-Item -LiteralPath $path -ErrorAction SilentlyContinue)
+}
+
+# Запускает и ждёт. Не дождавшись — снимает: окно с сообщением ждало бы
+# ответа вечно, а проверка должна провалиться, а не повиснуть.
+function Run($exe, $arguments) {
+  $process = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
+  if (-not $process.WaitForExit(120000)) {
+    $process.Kill()
+    [void]$process.WaitForExit(5000)
+    return -1
+  }
+  return $process.ExitCode
+}
+
+# Программа удаления заканчивает работу из временного каталога, поэтому
+# её запуск возвращается раньше, чем всё удалено.
+function WaitUntilGone($path, $seconds = 60) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  while ((Get-Date) -lt $deadline) {
+    if (-not (Test-Path -LiteralPath $path)) { return $true }
+    Start-Sleep -Milliseconds 500
+  }
+  return -not (Test-Path -LiteralPath $path)
+}
+
+function ShortcutTarget($path) {
+  if (-not (Test-Path -LiteralPath $path)) { return $null }
+  $shell = New-Object -ComObject WScript.Shell
+  try {
+    return $shell.CreateShortcut($path).TargetPath
+  } finally {
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($shell)
+  }
+}
+
+function Sha256Map($root) {
+  $map = @{}
+  foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -File) {
+    $relative = $file.FullName.Substring($root.Length).TrimStart("\")
+    $map[$relative] = (Get-FileHash -LiteralPath $file.FullName `
+                       -Algorithm SHA256).Hash
+  }
+  return $map
+}
+
+function MissingFiles($directory, $names) {
+  $missing = @()
+  foreach ($name in $names) {
+    if (-not (Test-Path -LiteralPath (Join-Path $directory $name))) {
+      $missing += $name
+    }
+  }
+  return $missing
+}
+
+# --------------------------------------------------------------------------
+
+$elevated = ([Security.Principal.WindowsPrincipal] `
+    [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+if (-not $elevated) {
+  Write-Output "нужны права администратора: установка для всех пишет в HKLM"
+  exit 1
+}
+foreach ($needed in @($setup, $portableZip, $sample)) {
+  if (-not (Test-Path -LiteralPath $needed)) {
+    Write-Output "нет файла: $needed"
+    exit 1
+  }
+}
+if ((RegKeyExists $machineKey) -or (RegKeyExists $userKey)) {
+  Write-Output "Zor уже установлен — проверка отказывается его сносить"
+  exit 1
+}
+
+$version = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion
+Write-Output "=== установщик Zor $version ==="
+Remove-Item -LiteralPath (Join-Path $env:TEMP "zor-setup.log") -Force `
+            -ErrorAction SilentlyContinue
+
+try {
+  # ----------------------------------------------------------------------
+  Write-Output "--- установка только для себя ---"
+
+  $code = Run $setup @("/silent", "/user", "/no-menu")
+  Check "установка прошла" ($code -eq 0) ("код выхода " + $code)
+
+  $missing = MissingFiles $userDir ($payload + @("zor-files.txt"))
+  Check "все файлы на месте" ($missing.Count -eq 0) ("нет: " + ($missing -join " "))
+
+  $listed = @()
+  if (Test-Path -LiteralPath (Join-Path $userDir "zor-files.txt")) {
+    $listed = Get-Content -LiteralPath (Join-Path $userDir "zor-files.txt") `
+              -Encoding UTF8 | Where-Object { $_ -ne "" }
+  }
+  $listedMissing = MissingFiles $userDir $listed
+  Check "список поставленного совпадает с тем, что на диске" `
+        ($listed.Count -eq $payload.Count -and $listedMissing.Count -eq 0) `
+        ("в списке " + $listed.Count + ", не найдено: " + ($listedMissing -join " "))
+
+  Check "запись о программе в ветви пользователя" `
+        ((RegValue $userKey "DisplayName") -eq "Zor" -and
+         (RegValue $userKey "DisplayVersion") -eq $version -and
+         (RegValue $userKey "InstallLocation") -eq $userDir -and
+         (RegValue $userKey "NoModify") -eq 1 -and
+         (RegValue $userKey "EstimatedSize") -gt 0) `
+        ("имя: " + (RegValue $userKey "DisplayName") + ", версия: " +
+         (RegValue $userKey "DisplayVersion"))
+
+  Check "удаление прописано своей программой" `
+        ((RegValue $userKey "UninstallString") -eq
+            ("`"" + (Join-Path $userDir "zor-uninstall.exe") + "`"") -and
+         (RegValue $userKey "QuietUninstallString") -match "zor-uninstall.exe`" /silent") `
+        (RegValue $userKey "UninstallString")
+
+  $output = & (Join-Path $userDir "zor.exe") l $sample 2>&1 | Out-String
+  Check "поставленная программа работает" `
+        ($LASTEXITCODE -eq 0 -and $output.Length -gt 0) $output.Trim()
+
+  $icon = RegDefault "HKCU:\Software\Classes\Zor.zip\DefaultIcon"
+  Check "значки указывают на поставленную копию" `
+        ($icon -eq ((Join-Path $userDir "zor-gui.exe") + ",-2")) $icon
+
+  Check "ярлык в меню «Пуск» этого пользователя" `
+        ((ShortcutTarget $userLink) -eq (Join-Path $userDir "zor-gui.exe")) `
+        (ShortcutTarget $userLink)
+
+  Check "машину установка для себя не тронула" `
+        (-not (RegKeyExists $machineKey) -and
+         -not (Test-Path -LiteralPath $allLink) -and
+         -not (RegKeyExists "HKLM:\Software\Classes\CLSID\$clsid"))
+
+  # Команды меню при установке для себя не ставятся, и это не прихоть:
+  # запись о расширении оболочки читается только из ветви всей машины, а
+  # библиотека лежала бы в каталоге, куда может писать этот пользователь.
+  $code = Run $setup @("/silent", "/user", "/menu")
+  Check "установка для себя с командами меню отвергнута" ($code -eq 1) `
+        ("код выхода " + $code)
+
+  $code = Run (Join-Path $userDir "zor-uninstall.exe") @("/silent")
+  $gone = WaitUntilGone $userDir
+  Check "удаление: каталог снесён" ($code -eq 0 -and $gone) `
+        ("код выхода " + $code)
+  Check "удаление: запись о программе снята" (-not (RegKeyExists $userKey))
+  Check "удаление: ярлык убран" (-not (Test-Path -LiteralPath $userLink))
+  Check "удаление: связь расширений снята" `
+        (-not (RegKeyExists "HKCU:\Software\Classes\Zor.zip"))
+
+  # ----------------------------------------------------------------------
+  Write-Output "--- установка для всех пользователей ---"
+
+  $code = Run $setup @("/silent", "/all", "/menu")
+  Check "установка прошла" ($code -eq 0) ("код выхода " + $code)
+
+  $missing = MissingFiles $allDir ($payload + @("zor-files.txt"))
+  Check "все файлы в Program Files" ($missing.Count -eq 0) `
+        ("нет: " + ($missing -join " "))
+
+  Check "запись о программе в ветви машины" `
+        ((RegValue $machineKey "InstallLocation") -eq $allDir -and
+         (RegValue $machineKey "DisplayVersion") -eq $version) `
+        (RegValue $machineKey "InstallLocation")
+
+  $server = "HKLM:\Software\Classes\CLSID\$clsid\InprocServer32"
+  $registered = $true
+  foreach ($key in $handlers) {
+    if ((RegDefault $key) -ne $clsid) { $registered = $false }
+  }
+  Check "команды меню записаны на поставленную библиотеку" `
+        ((RegDefault $server) -eq (Join-Path $allDir "zor-shell.dll") -and
+         $registered) `
+        ("записано: " + (RegDefault $server))
+
+  Check "ярлык в общем меню «Пуск»" `
+        ((ShortcutTarget $allLink) -eq (Join-Path $allDir "zor-gui.exe")) `
+        (ShortcutTarget $allLink)
+
+  $icon = RegDefault "HKCU:\Software\Classes\Zor.zip\DefaultIcon"
+  Check "значки указывают на копию в Program Files" `
+        ($icon -eq ((Join-Path $allDir "zor-gui.exe") + ",-2")) $icon
+
+  # ----------------------------------------------------------------------
+  Write-Output "--- переносимая сборка ---"
+
+  Remove-Item -LiteralPath $portableDir -Recurse -Force `
+              -ErrorAction SilentlyContinue
+  Expand-Archive -LiteralPath $portableZip -DestinationPath $portableDir -Force
+  $inner = Get-ChildItem -LiteralPath $portableDir -Directory
+  Check "архив читается средствами Windows и содержит одну папку" `
+        ($inner.Count -eq 1) ("папок: " + $inner.Count)
+
+  $portable = if ($inner.Count -eq 1) { $inner[0].FullName } else { $portableDir }
+  $output = & (Join-Path $portable "zor.exe") t $sample 2>&1 | Out-String
+  Check "программа из переносимой сборки проверяет архив" `
+        ($LASTEXITCODE -eq 0) $output.Trim()
+
+  # Содержимое переносимой сборки и поставленного должно быть одним и тем
+  # же: груз установщика и переносимый архив собираются из одних файлов.
+  $installed = Sha256Map $allDir
+  $installed.Remove("zor-files.txt")
+  Check "переносимая сборка побайтово совпадает с поставленной" `
+        (($installed.Count -eq (Sha256Map $portable).Count) -and
+         (($installed.Keys | Where-Object {
+             $installed[$_] -ne (Sha256Map $portable)[$_] }).Count -eq 0)) `
+        ("файлов: " + $installed.Count + " и " + (Sha256Map $portable).Count)
+
+  # ----------------------------------------------------------------------
+  Write-Output "--- удаление установки для всех ---"
+
+  $code = Run (Join-Path $allDir "zor-uninstall.exe") @("/silent")
+  [void](WaitUntilGone (Join-Path $allDir "zor.exe"))
+  Check "удаление прошло" ($code -eq 0) ("код выхода " + $code)
+
+  $left = (MissingFiles $allDir @("zor.exe", "zor-gui.exe",
+                                  "zor-uninstall.exe")).Count
+  Check "программы удалены" ($left -eq 3) `
+        ("осталось файлов: " + (3 - $left))
+
+  Check "запись о программе снята" (-not (RegKeyExists $machineKey))
+  Check "команды меню сняты" `
+        (-not (RegKeyExists "HKLM:\Software\Classes\CLSID\$clsid") -and
+         -not (RegKeyExists $handlers[0]) -and
+         -not (RegKeyExists $handlers[1]))
+  Check "ярлык из общего меню убран" (-not (Test-Path -LiteralPath $allLink))
+  Check "связь расширений снята" `
+        (-not (RegKeyExists "HKCU:\Software\Classes\Zor.zip"))
+} finally {
+  # Что бы ни случилось, машина возвращается в прежнее состояние.
+  $cleaner = $null
+  foreach ($candidate in @((Join-Path $portableDir "zor-$version-x86_64\zor.exe"),
+                           (Join-Path $allDir "zor.exe"),
+                           (Join-Path $userDir "zor.exe"))) {
+    if (Test-Path -LiteralPath $candidate) { $cleaner = $candidate; break }
+  }
+  if ($cleaner) {
+    & $cleaner assoc off | Out-Null
+    & $cleaner menu off | Out-Null
+  }
+  foreach ($key in @($machineKey, $userKey)) {
+    Remove-Item -LiteralPath $key -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  foreach ($link in @($userLink, $allLink)) {
+    Remove-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+  }
+  foreach ($directory in @($userDir, $allDir, $portableDir)) {
+    Remove-Item -LiteralPath $directory -Recurse -Force `
+                -ErrorAction SilentlyContinue
+  }
+}
+
+$log = Join-Path $env:TEMP "zor-setup.log"
+if (Test-Path -LiteralPath $log) {
+  Write-Output ""
+  Write-Output "журнал установщика:"
+  Get-Content -LiteralPath $log -Encoding UTF8 | ForEach-Object {
+    Write-Output ("  " + $_)
+  }
+}
+
+Write-Output ""
+Write-Output "итог: пройдено $passed, провалено $failed"
+if ($failed -gt 0) { exit 1 }

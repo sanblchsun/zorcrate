@@ -69,6 +69,23 @@ public class ZorWin {
   [DllImport("user32.dll")]
   public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")]
+  public static extern bool IsWindowEnabled(IntPtr h);
+
+  // Текст поля ввода в чужом процессе читается только сообщением.
+  // GetWindowText через границу процесса отдаёт заголовок окна, а у
+  // поля ввода заголовка нет: возвращается пустая строка, и проверка
+  // выглядит провалившейся, хотя в поле есть текст. Кнопки и надписи
+  // так читаются, потому что их текст и есть заголовок окна.
+  [DllImport("user32.dll", EntryPoint="SendMessageW", CharSet=CharSet.Unicode)]
+  public static extern IntPtr SendMessageTextW(IntPtr h, uint msg, IntPtr w,
+                                               StringBuilder l);
+  public static string ControlText(IntPtr h) {
+    if (h == IntPtr.Zero) return "";
+    StringBuilder text = new StringBuilder(1024);
+    SendMessageTextW(h, 0x000D /* WM_GETTEXT */, (IntPtr)1024, text);
+    return text.ToString();
+  }
+  [DllImport("user32.dll")]
   public static extern int GetWindowThreadProcessId(IntPtr h, out int process);
 
   // Осведомлённость о масштабе экрана: появилась в Windows 10 1607.
@@ -108,6 +125,13 @@ $IDM_ACTION_EXTRACT = 201      # «Извлечь» из resource.h
 $IDM_TOOLS_ASSOC = 351         # «Связать форматы с Zor»
 $IDC_ASK_PASSWORD = 2202       # поле ввода пароля
 $IDC_ASSOC_FIRST = 2301        # первая отметка в диалоге связи форматов
+$BM_CLICK = 0x00F5
+$IDC_SETUP_SCOPE_ALL = 101     # обозначения из src/setup/setup_main.cpp
+$IDC_SETUP_SCOPE_USER = 102
+$IDC_SETUP_DIRECTORY = 103
+$IDC_SETUP_ASSOCIATE = 105
+$IDC_SETUP_SHELL_MENU = 106
+$IDC_SETUP_START_MENU = 107
 
 # PowerShell превращает $null в пустую строку при передаче в параметр типа
 # string, и тогда FindWindow ищет окно с пустым именем класса или заголовком.
@@ -523,7 +547,78 @@ function CheckAppearance {
   }
 }
 
+# --------------------------------------------------------------------------
+# Окно установщика
+#
+# Молчаливую установку проверяет setup-checks.ps1, но до окна он не
+# добирается: окон у подключения по SSH нет. Здесь проверяется только
+# само окно — что оно открывается, заполнено и что выбор «только для
+# меня» отключает команды меню Проводника. Ничего не ставится: окно
+# закрывается отказом.
+# --------------------------------------------------------------------------
+function CheckSetupWindow {
+  $setup = "C:\zortest\zor-setup.exe"
+  if (-not (Test-Path -LiteralPath $setup)) {
+    Note "  (окно установщика не проверялось: нет zor-setup.exe)"
+    return
+  }
+
+  $version = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion
+  $process = Start-Process -FilePath $setup -PassThru
+  try {
+    $window = WaitFor { FindByTitle ("Установка Zor " + $version) } 10
+    Check "окно установщика открывается" ($window -ne [IntPtr]::Zero) ""
+    if ($window -eq [IntPtr]::Zero) { return }
+
+    $directory = [ZorWin]::ControlText(
+        [ZorWin]::GetDlgItem($window, $IDC_SETUP_DIRECTORY))
+    Check "каталог установки предложен" ($directory -match "\\Zor$") $directory
+    $wasProgramFiles = $directory
+
+    $missing = ""
+    foreach ($id in @($IDC_SETUP_SCOPE_ALL, $IDC_SETUP_SCOPE_USER,
+                      $IDC_SETUP_ASSOCIATE, $IDC_SETUP_SHELL_MENU,
+                      $IDC_SETUP_START_MENU)) {
+      if ([ZorWin]::GetDlgItem($window, $id) -eq [IntPtr]::Zero) {
+        $missing += "$id "
+      }
+    }
+    Check "в окне есть выбор «для кого» и три отметки" ($missing -eq "") $missing
+
+    # Главное поведение окна: установка только для себя не предлагает
+    # команд меню Проводника. Запись о них читается лишь из ветви всей
+    # машины, а библиотека лежала бы в каталоге этого пользователя.
+    $radio = [ZorWin]::GetDlgItem($window, $IDC_SETUP_SCOPE_USER)
+    if ($radio -ne [IntPtr]::Zero) {
+      [void][ZorWin]::PostMessageW($radio, $BM_CLICK, [IntPtr]::Zero,
+                                   [IntPtr]::Zero)
+      Start-Sleep -Milliseconds 500
+      $box = [ZorWin]::GetDlgItem($window, $IDC_SETUP_SHELL_MENU)
+      Check "выбор «только для меня» отключает команды меню" `
+            (-not [ZorWin]::IsWindowEnabled($box)) ""
+
+      $directory = [ZorWin]::ControlText(
+          [ZorWin]::GetDlgItem($window, $IDC_SETUP_DIRECTORY))
+      Check "и меняет каталог на свой" `
+            ($directory -ne $wasProgramFiles -and $directory -match "\\Zor$") `
+            $directory
+    }
+
+    [void][ZorWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$IDCANCEL,
+                                 [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
+    Check "окно закрывается отказом, ничего не поставив" `
+          ($process.HasExited -and
+           -not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "Programs\Zor"))) ""
+  } finally {
+    if (-not $process.HasExited) {
+      Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 CheckAppearance
+CheckSetupWindow
 
 Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
 Note ""
