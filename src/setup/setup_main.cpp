@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "dialog_builder.h"
+#include "theme.h"
 #include "platform/win/assoc.h"
 #include "platform/win/fs.h"
 #include "platform/win/install.h"
@@ -375,8 +376,18 @@ void Install(HWND dialog) {
 INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
                                  LPARAM lparam) {
   (void)lparam;
+  // Установщик следует тому же оформлению, что и сама программа: он её
+  // первое окно, и светлое окно перед тёмной программой выглядело бы
+  // чужим.
+  INT_PTR colored = 0;
+  if (zor::gui::HandleDialogMessage(dialog, message, wparam, lparam,
+                                    &colored)) {
+    return colored;
+  }
+
   switch (message) {
     case WM_INITDIALOG: {
+      zor::gui::ApplyDialogTheme(dialog);
       const InstallOptions& options = g_arguments->options;
       CheckDlgButton(dialog,
                      options.scope == InstallScope::kAllUsers ? IDC_SCOPE_ALL

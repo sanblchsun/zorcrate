@@ -15,13 +15,23 @@
 #include "zor/codec/crc32.h"
 #include "zor/format/cab/cab_reader.h"
 #include "zor/format/iso/iso_reader.h"
+#include "zor/format/packed/packed_reader.h"
+#ifdef ZOR_HAVE_UNRAR
 #include "zor/format/rar/rar_reader.h"
+#endif
 #include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/tar/tar_reader.h"
 #include "zor/format/zip/zip_reader.h"
 #include "zor/io/file_stream.h"
 
 namespace {
+
+// Имя файла без каталога: из него берётся имя элемента у форматов,
+// которые имён не хранят (gz, bz2).
+std::string BaseName(const std::string& path) {
+  const size_t slash = path.find_last_of("/\\");
+  return slash == std::string::npos ? path : path.substr(slash + 1);
+}
 
 const char* KindName(zor::EntryKind kind) {
   switch (kind) {
@@ -166,13 +176,23 @@ int main(int argc, char** argv) {
   zip_options.common = options;
   zip_options.fallback_charset = fallback_charset;
 
-  if (zor::cab::LooksLikeCab(probe, probe_size)) {
+  zor::packed::Method packed_method = zor::packed::Method::kGzip;
+
+  if (zor::packed::LooksLikePacked(probe, probe_size, &packed_method)) {
+    zor::packed::PackedOpenOptions packed_options;
+    packed_options.common = options;
+    packed_options.archive_name = BaseName(path);
+    archive = zor::packed::Open(source.value().get(), packed_method,
+                                packed_options);
+  } else if (zor::cab::LooksLikeCab(probe, probe_size)) {
     archive = zor::cab::Open(source.value().get(), options);
   } else if (zor::iso::LooksLikeIso(source.value().get())) {
     archive = zor::iso::Open(source.value().get(), options);
+#ifdef ZOR_HAVE_UNRAR
   } else if (zor::rar::LooksLikeRar(probe, probe_size)) {
     // RAR открывается по пути: распаковщик RARLAB работает с файлом сам.
     archive = zor::rar::Open(path, options);
+#endif
   } else if (zor::sevenzip::LooksLikeSevenZip(probe, probe_size)) {
     archive = zor::sevenzip::Open(source.value().get(), options);
   } else if (zor::zip::LooksLikeZip(probe, probe_size)) {

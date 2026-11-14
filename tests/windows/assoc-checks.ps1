@@ -29,7 +29,10 @@ $formats = @(
   @{ ext = ".rar"; progid = "Zor.rar"; title = "Архив RAR"; icon = 4 },
   @{ ext = ".tar"; progid = "Zor.tar"; title = "Архив tar"; icon = 5 },
   @{ ext = ".iso"; progid = "Zor.iso"; title = "Образ ISO"; icon = 6 },
-  @{ ext = ".cab"; progid = "Zor.cab"; title = "Архив CAB"; icon = 7 }
+  @{ ext = ".cab"; progid = "Zor.cab"; title = "Архив CAB"; icon = 7 },
+  @{ ext = ".gz";  progid = "Zor.gz";  title = "Сжатый файл GZ"; icon = 8 },
+  @{ ext = ".tgz"; progid = "Zor.tgz"; title = "Архив tar.gz"; icon = 8 },
+  @{ ext = ".bz2"; progid = "Zor.bz2"; title = "Сжатый файл BZ2"; icon = 9 }
 )
 
 $passed = 0
@@ -261,10 +264,15 @@ try {
   $program = IconHash $gui -1
   $distinct = ($hashes.Values | Where-Object { $_ -ne $null } |
                Select-Object -Unique).Count
+  # Разных значков ровно столько, сколько разных номеров в таблице: .gz
+  # и .tgz — один и тот же gzip, и значок у них общий намеренно. Важно
+  # другое: что два разных формата не получили один значок по ошибке и
+  # что ни один из них не рисуется значком самой программы.
+  $wanted = ($formats | ForEach-Object { $_.icon } | Select-Object -Unique).Count
   Check "у каждого формата свой значок" `
-        ($distinct -eq $formats.Count -and
+        ($distinct -eq $wanted -and
          ($hashes.Values -notcontains $program)) `
-        "различных значков $distinct из $($formats.Count)"
+        "различных значков $distinct, а номеров в таблице $wanted"
 
   # Занятые расширения остаются у прежних хозяев, свободные достаются нам.
   $stolen = ""

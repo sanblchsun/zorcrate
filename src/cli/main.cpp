@@ -26,7 +26,10 @@
 #include "zor/archive/reader.h"
 #include "zor/format/cab/cab_reader.h"
 #include "zor/format/iso/iso_reader.h"
+#include "zor/format/packed/packed_reader.h"
+#ifdef ZOR_HAVE_UNRAR
 #include "zor/format/rar/rar_reader.h"
+#endif
 #include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/sevenzip/sevenzip_writer.h"
 #include "zor/format/tar/tar_reader.h"
@@ -178,6 +181,16 @@ zor::Result<zor::ArchiveReaderPtr> OpenArchive(zor::SeekableReader* source,
     ZOR_UNUSED_OK(source->Seek(0));
   }
 
+  // gz и bz2 опознаются первыми: их признак однозначен, а внутри может
+  // оказаться tar, который читатель покажет сам.
+  zor::packed::Method packed_method = zor::packed::Method::kGzip;
+  if (zor::packed::LooksLikePacked(probe, probe_size, &packed_method)) {
+    zor::packed::PackedOpenOptions packed_options;
+    packed_options.common = common;
+    packed_options.archive_name =
+        zor::win::WideToUtf8(zor::win::FileName(options.archive));
+    return zor::packed::Open(source, packed_method, packed_options);
+  }
   if (zor::cab::LooksLikeCab(probe, probe_size)) {
     return zor::cab::Open(source, common);
   }
@@ -186,11 +199,13 @@ zor::Result<zor::ArchiveReaderPtr> OpenArchive(zor::SeekableReader* source,
   if (zor::iso::LooksLikeIso(source)) {
     return zor::iso::Open(source, common);
   }
+#ifdef ZOR_HAVE_UNRAR
   if (zor::rar::LooksLikeRar(probe, probe_size)) {
     // RAR открывается по пути, а не по потоку: распаковщик RARLAB работает
     // с файлом сам, и подменить это нашими потоками нельзя.
     return zor::rar::Open(zor::win::WideToUtf8(options.archive), common);
   }
+#endif
   if (zor::sevenzip::LooksLikeSevenZip(probe, probe_size)) {
     return zor::sevenzip::Open(source, common);
   }
@@ -941,6 +956,7 @@ bool ParseCharset(const std::wstring& name, zor::Charset* out) {
   if (name == L"cp1251") { *out = zor::Charset::kCp1251; return true; }
   if (name == L"cp850")  { *out = zor::Charset::kCp850;  return true; }
   if (name == L"cp852")  { *out = zor::Charset::kCp852;  return true; }
+  if (name == L"latin1") { *out = zor::Charset::kLatin1; return true; }
   return false;
 }
 

@@ -27,6 +27,8 @@ IDI_FORMAT_RAR ICON "@ZOR_ICON_DIR@/rar.ico"
 IDI_FORMAT_TAR ICON "@ZOR_ICON_DIR@/tar.ico"
 IDI_FORMAT_ISO ICON "@ZOR_ICON_DIR@/iso.ico"
 IDI_FORMAT_CAB ICON "@ZOR_ICON_DIR@/cab.ico"
+IDI_FORMAT_GZ  ICON "@ZOR_ICON_DIR@/gz.ico"
+IDI_FORMAT_BZ2 ICON "@ZOR_ICON_DIR@/bz2.ico"
 
 // Номер 1 обязателен: именно его система ищет в исполняемом файле.
 1 24 "@ZOR_MANIFEST@"

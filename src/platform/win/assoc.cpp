@@ -103,10 +103,17 @@ const std::vector<FormatAssociation>& KnownFormats() {
   static const std::vector<FormatAssociation> formats = {
       {L".zip", L"Zor.zip", L"Архив ZIP", IDI_FORMAT_ZIP},
       {L".7z", L"Zor.7z", L"Архив 7z", IDI_FORMAT_7Z},
+#ifdef ZOR_HAVE_UNRAR
+      // Без чтения RAR предлагать себя для него нельзя: файл перестал бы
+      // открываться вовсе.
       {L".rar", L"Zor.rar", L"Архив RAR", IDI_FORMAT_RAR},
+#endif
       {L".tar", L"Zor.tar", L"Архив tar", IDI_FORMAT_TAR},
       {L".iso", L"Zor.iso", L"Образ ISO", IDI_FORMAT_ISO},
       {L".cab", L"Zor.cab", L"Архив CAB", IDI_FORMAT_CAB},
+      {L".gz", L"Zor.gz", L"Сжатый файл GZ", IDI_FORMAT_GZ},
+      {L".tgz", L"Zor.tgz", L"Архив tar.gz", IDI_FORMAT_GZ},
+      {L".bz2", L"Zor.bz2", L"Сжатый файл BZ2", IDI_FORMAT_BZ2},
   };
   return formats;
 }

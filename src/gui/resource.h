@@ -16,6 +16,10 @@
 #define IDM_ACTION_EXTRACT_TO 202
 #define IDM_ACTION_TEST      203
 #define IDM_VIEW_UP          301
+// Оформление: три взаимоисключающих пункта в меню «Вид».
+#define IDM_VIEW_THEME_SYSTEM 302
+#define IDM_VIEW_THEME_LIGHT  303
+#define IDM_VIEW_THEME_DARK   304
 #define IDM_TOOLS_ASSOC      351
 #define IDM_HELP_ABOUT       401
 

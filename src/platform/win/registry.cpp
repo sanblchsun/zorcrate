@@ -86,6 +86,18 @@ bool RegGetString(HKEY root, const std::wstring& subkey, const wchar_t* name,
   return true;
 }
 
+bool RegGetDword(HKEY root, const std::wstring& subkey, const wchar_t* name,
+                 uint32_t* out) {
+  DWORD value = 0;
+  DWORD bytes = sizeof(value);
+  if (RegGetValueW(root, subkey.c_str(), name, RRF_RT_REG_DWORD, nullptr,
+                   &value, &bytes) != ERROR_SUCCESS) {
+    return false;
+  }
+  if (out != nullptr) *out = value;
+  return true;
+}
+
 bool RegKeyExists(HKEY root, const std::wstring& subkey) {
   HKEY key = nullptr;
   if (RegOpenKeyExW(root, subkey.c_str(), 0, KEY_READ, &key) !=

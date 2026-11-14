@@ -3,6 +3,7 @@
 #include <commdlg.h>
 
 #include "dialog_builder.h"
+#include "theme.h"
 #include "platform/win/fs.h"
 #include "resource.h"
 
@@ -81,8 +82,16 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
   auto* state = reinterpret_cast<DialogState*>(
       GetWindowLongPtrW(dialog, GWLP_USERDATA));
 
+  // Цвета тёмного оформления. В светлой теме обработчик ничего не
+  // делает, и диалог рисует система.
+  INT_PTR colored = 0;
+  if (HandleDialogMessage(dialog, message, wparam, lparam, &colored)) {
+    return colored;
+  }
+
   switch (message) {
     case WM_INITDIALOG: {
+      ApplyDialogTheme(dialog);
       state = reinterpret_cast<DialogState*>(lparam);
       SetWindowLongPtrW(dialog, GWLP_USERDATA, lparam);
 

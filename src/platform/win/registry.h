@@ -35,6 +35,10 @@ bool RegGetString(HKEY root, const std::wstring& subkey, const wchar_t* name,
 Status RegSetDword(HKEY root, const std::wstring& subkey, const wchar_t* name,
                    uint32_t value);
 
+// Читает число. out может быть nullptr — тогда проверяется наличие.
+bool RegGetDword(HKEY root, const std::wstring& subkey, const wchar_t* name,
+                 uint32_t* out);
+
 bool RegKeyExists(HKEY root, const std::wstring& subkey);
 bool RegKeyExists(const std::wstring& subkey);
 

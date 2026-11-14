@@ -71,6 +71,83 @@ public class ZorWin {
   [DllImport("user32.dll")]
   public static extern bool IsWindowEnabled(IntPtr h);
 
+  // Цвет точки в своём же окне: так проверяется оформление. Снимок
+  // экрана для этого не нужен, а значит, не нужно и захватывать весь
+  // рабочий стол.
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")]
+  public static extern IntPtr GetWindowDC(IntPtr h);
+  [DllImport("user32.dll")]
+  public static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll")]
+  public static extern uint GetPixel(IntPtr dc, int x, int y);
+  [DllImport("user32.dll")]
+  public static extern bool GetClientRect(IntPtr h, out RECT rect);
+  [DllImport("user32.dll")]
+  public static extern bool GetWindowRect(IntPtr h, out RECT rect);
+  [DllImport("user32.dll")]
+  public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")]
+  public static extern bool GetMenuBarInfo(IntPtr h, int object_id, int item,
+                                           ref MENUBARINFO info);
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct RECT { public int left, top, right, bottom; }
+
+  [StructLayout(LayoutKind.Sequential)]
+  public struct MENUBARINFO {
+    public int cbSize;
+    public RECT rcBar;
+    public IntPtr hMenu;
+    public IntPtr hwndMenu;
+    public int flags;
+  }
+
+  // Размер клиентской области. Отдаётся числами, а не структурой:
+  // передавать структуру через границу PowerShell и C# незачем, когда
+  // нужны всего два числа.
+  public static int ClientWidth(IntPtr h) {
+    RECT rect; if (!GetClientRect(h, out rect)) return 0; return rect.right;
+  }
+  public static int ClientHeight(IntPtr h) {
+    RECT rect; if (!GetClientRect(h, out rect)) return 0; return rect.bottom;
+  }
+
+  // Яркость точки клиентской области: 0 — чёрная, 255 — белая.
+  public static int ClientBrightness(IntPtr h, int x, int y) {
+    IntPtr dc = GetDC(h);
+    if (dc == IntPtr.Zero) return -1;
+    uint color = GetPixel(dc, x, y);
+    ReleaseDC(h, dc);
+    if (color == 0xFFFFFFFF) return -1;
+    int r = (int)(color & 0xFF), g = (int)((color >> 8) & 0xFF),
+        b = (int)((color >> 16) & 0xFF);
+    return (r + g + b) / 3;
+  }
+
+  // То же для полосы меню: она лежит вне клиентской области, и её
+  // положение приходится спрашивать у системы.
+  public static int MenuBarBrightness(IntPtr h) {
+    MENUBARINFO info = new MENUBARINFO();
+    info.cbSize = Marshal.SizeOf(typeof(MENUBARINFO));
+    if (!GetMenuBarInfo(h, -3 /* OBJID_MENU */, 0, ref info)) return -1;
+    RECT window;
+    if (!GetWindowRect(h, out window)) return -1;
+
+    IntPtr dc = GetWindowDC(h);
+    if (dc == IntPtr.Zero) return -1;
+    // Правый край полосы: там нет подписей, только фон.
+    int x = info.rcBar.right - 20 - window.left;
+    int y = (info.rcBar.top + info.rcBar.bottom) / 2 - window.top;
+    uint color = GetPixel(dc, x, y);
+    ReleaseDC(h, dc);
+    if (color == 0xFFFFFFFF) return -1;
+    int r = (int)(color & 0xFF), g = (int)((color >> 8) & 0xFF),
+        b = (int)((color >> 16) & 0xFF);
+    return (r + g + b) / 3;
+  }
+
   // Текст поля ввода в чужом процессе читается только сообщением.
   // GetWindowText через границу процесса отдаёт заголовок окна, а у
   // поля ввода заголовка нет: возвращается пустая строка, и проверка
@@ -132,6 +209,9 @@ $IDC_SETUP_DIRECTORY = 103
 $IDC_SETUP_ASSOCIATE = 105
 $IDC_SETUP_SHELL_MENU = 106
 $IDC_SETUP_START_MENU = 107
+$IDM_VIEW_THEME_SYSTEM = 302   # обозначения из resource.h
+$IDM_VIEW_THEME_LIGHT = 303
+$IDM_VIEW_THEME_DARK = 304
 
 # PowerShell превращает $null в пустую строку при передаче в параметр типа
 # string, и тогда FindWindow ищет окно с пустым именем класса или заголовком.
@@ -522,7 +602,8 @@ function CheckAppearance {
           ($dialog -ne [IntPtr]::Zero) ""
 
     if ($dialog -ne [IntPtr]::Zero) {
-      $expected = @(".zip", ".7z", ".rar", ".tar", ".iso", ".cab")
+      $expected = @(".zip", ".7z", ".rar", ".tar", ".iso", ".cab", ".gz",
+                    ".tgz", ".bz2")
       $wrong = ""
       for ($i = 0; $i -lt $expected.Count; $i++) {
         $box = [ZorWin]::GetDlgItem($dialog, $IDC_ASSOC_FIRST + $i)
@@ -617,8 +698,103 @@ function CheckSetupWindow {
   }
 }
 
-CheckAppearance
-CheckSetupWindow
+# --------------------------------------------------------------------------
+# Оформление: светлое и тёмное
+#
+# Проверяется цветом точек в собственном окне программы, а не снимком
+# экрана: снимок захватил бы весь рабочий стол, а здесь нужно знать
+# ровно одно — какого цвета вышли панель, список, строка состояния и
+# полоса меню. Полоса меню отдельно потому, что системные цвета меню при
+# тёмной теме Windows не меняются и программа рисует её сама; если эта
+# отрисовка отвалится, полоса окажется светлой при тёмном окне.
+# --------------------------------------------------------------------------
+function CheckTheme {
+  $before = $null
+  try {
+    $before = (Get-ItemProperty -LiteralPath "HKCU:\Software\Zor" `
+               -Name Theme -ErrorAction Stop).Theme
+  } catch { }
+
+  $process = Start-Process -FilePath $gui -PassThru
+  try {
+    $window = WaitFor { FindByClassOf "ZorMainWindow" $process } 10
+    if ($window -eq [IntPtr]::Zero) {
+      Check "окно для проверки оформления открылось" $false ""
+      return
+    }
+    [void][ZorWin]::SetForegroundWindow($window)
+    Start-Sleep -Milliseconds 400
+
+    $width = [ZorWin]::ClientWidth($window)
+    $height = [ZorWin]::ClientHeight($window)
+    $middleX = [int]($width / 2)
+
+    # Три точки: пустое место на панели инструментов, середина списка,
+    # строка состояния.
+    $points = @(@(($width - 12), 10),
+                @($middleX, [int]($height / 2)),
+                @($middleX, ($height - 6)))
+
+    foreach ($pair in @(@($IDM_VIEW_THEME_DARK, "тёмное", 0, 100),
+                        @($IDM_VIEW_THEME_LIGHT, "светлое", 170, 255))) {
+      [void][ZorWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$pair[0],
+                                   [IntPtr]::Zero)
+      Start-Sleep -Milliseconds 700
+
+      $values = @()
+      foreach ($point in $points) {
+        $values += [ZorWin]::ClientBrightness($window, $point[0], $point[1])
+      }
+      $inside = ($values | Where-Object { $_ -ge $pair[2] -and $_ -le $pair[3] }).Count
+      Check ("$($pair[1]) оформление: окно, список и строка состояния") `
+            ($inside -eq $values.Count) ("яркости: " + ($values -join ", "))
+
+      $menu = [ZorWin]::MenuBarBrightness($window)
+      Check ("$($pair[1]) оформление: полоса меню") `
+            ($menu -ge $pair[2] -and $menu -le $pair[3]) ("яркость: " + $menu)
+    }
+
+    # Выбор обязан переживать перезапуск: иначе человеку придётся
+    # выбирать тему каждый раз заново.
+    [void][ZorWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$IDM_VIEW_THEME_DARK,
+                                 [IntPtr]::Zero)
+    Start-Sleep -Milliseconds 500
+    $saved = $null
+    try {
+      $saved = (Get-ItemProperty -LiteralPath "HKCU:\Software\Zor" `
+                -Name Theme -ErrorAction Stop).Theme
+    } catch { }
+    Check "выбор оформления сохранён" ($saved -eq "dark") ("записано: " + $saved)
+  } finally {
+    if (-not $process.HasExited) {
+      Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+    # Возвращаем, как было.
+    if ($before) {
+      Set-ItemProperty -LiteralPath "HKCU:\Software\Zor" -Name Theme `
+                       -Value $before
+    } else {
+      Remove-Item -LiteralPath "HKCU:\Software\Zor" -Force `
+                  -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+# Срыв внутри проверки не должен проходить молчком: без этого набор
+# просто не досчитывает проверок, и понять, что часть не выполнялась,
+# можно лишь по их числу.
+function Run($name, $body) {
+  try {
+    & $body
+  } catch {
+    $script:failed++
+    Note ("  ПРОВАЛ  " + $name + " — сорвалось: " + $_.Exception.Message)
+  }
+}
+
+Run "внешний вид" { CheckAppearance }
+Run "оформление" { CheckTheme }
+Run "окно установщика" { CheckSetupWindow }
 
 Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
 Note ""

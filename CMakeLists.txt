@@ -122,7 +122,16 @@ endif()
 # Код подтягивается scripts/fetch-unrar.sh и в репозитории не хранится.
 set(ZOR_UNRAR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/unrar")
 
-if(EXISTS "${ZOR_UNRAR}/dll.cpp")
+# Чтение RAR можно выключить одним ключом, и это не прихоть. Свой код —
+# MIT, кодеки LZMA SDK — общественное достояние; обе лицензии свободные,
+# и разрешения ни у кого спрашивать не нужно. Лицензия unRAR бесплатна и
+# распространять собранное разрешает, но она чужая и с запретом: её кодом
+# нельзя делать архиватор, создающий RAR. Кому такая зависимость не
+# нужна, собирает с -DZOR_WITH_UNRAR=OFF и получает программу, целиком
+# состоящую из свободного кода, — без чтения RAR.
+option(ZOR_WITH_UNRAR "Читать архивы RAR (исходники RARLAB)" ON)
+
+if(ZOR_WITH_UNRAR AND EXISTS "${ZOR_UNRAR}/dll.cpp")
   set(ZOR_UNRAR_SOURCES
     rar.cpp strlist.cpp strfn.cpp pathfn.cpp smallfn.cpp global.cpp file.cpp
     filefn.cpp filcreat.cpp archive.cpp arcread.cpp unicode.cpp system.cpp
@@ -160,6 +169,9 @@ if(EXISTS "${ZOR_UNRAR}/dll.cpp")
     target_link_libraries(zor_unrar PUBLIC powrprof shlwapi ole32 oleaut32)
   endif()
   set(ZOR_HAVE_UNRAR ON)
+elseif(NOT ZOR_WITH_UNRAR)
+  set(ZOR_HAVE_UNRAR OFF)
+  message(STATUS "Чтение RAR выключено: сборка только из свободного кода")
 else()
   set(ZOR_HAVE_UNRAR OFF)
   message(WARNING
@@ -192,6 +204,7 @@ add_library(zor_core STATIC
   src/zor/archive/limits.cpp
   src/zor/archive/reader.cpp
   src/zor/format/tar/tar_reader.cpp
+  src/zor/format/packed/packed_reader.cpp
   src/zor/format/cab/cab_reader.cpp
   src/zor/format/iso/iso_reader.cpp
   src/zor/format/zip/zip_reader.cpp
@@ -258,7 +271,7 @@ if(WIN32)
   # Рисует их scripts/make-icons.py, см. README.
   set(ZOR_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/icons")
   set(ZOR_ICON_FILES)
-  foreach(name IN ITEMS zor zip 7z rar tar iso cab)
+  foreach(name IN ITEMS zor zip 7z rar tar iso cab gz bz2)
     list(APPEND ZOR_ICON_FILES "${ZOR_ICON_DIR}/${name}.ico")
   endforeach()
 
@@ -351,6 +364,7 @@ if(WIN32)
     src/gui/main.cpp
     src/gui/window.cpp
     src/gui/dpi.cpp
+    src/gui/theme.cpp
     src/gui/dialog_builder.cpp
     src/gui/create_dialog.cpp
     src/gui/assoc_dialog.cpp
@@ -359,7 +373,10 @@ if(WIN32)
     "${CMAKE_CURRENT_BINARY_DIR}/zor-gui.rc"
   )
   set_target_properties(zor_gui PROPERTIES OUTPUT_NAME "zor-gui")
-  target_link_libraries(zor_gui PRIVATE zor_platform comctl32 shell32 ole32 comdlg32)
+  # dwmapi — тёмный заголовок окна, uxtheme — тёмное оформление
+  # стандартных элементов: полос прокрутки, рамок, кнопок.
+  target_link_libraries(zor_gui PRIVATE zor_platform comctl32 shell32 ole32
+                        comdlg32 dwmapi uxtheme)
 
   if(NOT MSVC)
     target_compile_options(zor_gui PRIVATE -municode)
@@ -414,11 +431,12 @@ if(WIN32)
     src/setup/setup_main.cpp
     src/setup/payload.cpp
     src/gui/dialog_builder.cpp
+    src/gui/theme.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/zor-setup.rc"
   )
   set_target_properties(zor_setup PROPERTIES OUTPUT_NAME "zor-setup")
   target_include_directories(zor_setup PRIVATE src/gui)
-  target_link_libraries(zor_setup PRIVATE zor_platform)
+  target_link_libraries(zor_setup PRIVATE zor_platform dwmapi uxtheme)
 
   add_executable(zor_uninstall WIN32
     src/setup/uninstall_main.cpp

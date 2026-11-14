@@ -24,5 +24,7 @@
 #define IDI_FORMAT_TAR  5
 #define IDI_FORMAT_ISO  6
 #define IDI_FORMAT_CAB  7
+#define IDI_FORMAT_GZ   8
+#define IDI_FORMAT_BZ2  9
 
 #endif  // ZOR_PLATFORM_WIN_ICON_IDS_H_

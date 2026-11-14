@@ -16,6 +16,7 @@
 #include "progress_dialog.h"
 #include "platform/win/fs.h"
 #include "resource.h"
+#include "theme.h"
 #include "zor_version.h"
 #include "dpi.h"
 #include "zor/format/sevenzip/sevenzip_writer.h"
@@ -23,7 +24,10 @@
 #include "zor/archive/dos_time.h"
 #include "zor/format/cab/cab_reader.h"
 #include "zor/format/iso/iso_reader.h"
+#include "zor/format/packed/packed_reader.h"
+#ifdef ZOR_HAVE_UNRAR
 #include "zor/format/rar/rar_reader.h"
+#endif
 #include "zor/format/sevenzip/sevenzip_reader.h"
 #include "zor/format/tar/tar_reader.h"
 #include "zor/format/zip/zip_reader.h"
@@ -166,6 +170,28 @@ class MainWindow::Impl {
   void ShowError(const std::wstring& text);
   void ForgetPasswordIfRejected(const Status& status);
 
+  // Оформление. Применяется при создании окна, при смене выбора в меню и
+  // при оповещении системы о смене её собственной темы.
+  void ApplyTheme();
+  void SetTheme(ThemeChoice choice);
+  bool DrawToolbar(LPNMTBCUSTOMDRAW draw, LRESULT* result);
+  bool DrawListHeader(LPNMCUSTOMDRAW draw, LRESULT* result);
+  void DrawStatusPart(const DRAWITEMSTRUCT* draw);
+
+  // Полоса с заголовками столбцов и строка состояния рисуют текст
+  // системным цветом, и перекрасить их иначе нельзя: первой приходят
+  // извещения об отрисовке к списку, а не к окну, вторая стирает фон
+  // сама. Поэтому оба элемента подменяются своими обработчиками.
+  static LRESULT CALLBACK ListSubclass(HWND window, UINT message,
+                                       WPARAM wparam, LPARAM lparam,
+                                       UINT_PTR id, DWORD_PTR data);
+  static LRESULT CALLBACK StatusSubclass(HWND window, UINT message,
+                                         WPARAM wparam, LPARAM lparam,
+                                         UINT_PTR id, DWORD_PTR data);
+  static LRESULT CALLBACK HeaderSubclass(HWND window, UINT message,
+                                         WPARAM wparam, LPARAM lparam,
+                                         UINT_PTR id, DWORD_PTR data);
+
   HINSTANCE instance_ = nullptr;
   HWND window_ = nullptr;
   HWND list_ = nullptr;
@@ -183,6 +209,13 @@ class MainWindow::Impl {
   // действия, а их бывает по десятку подряд.
   bool interactive_ = true;
   HFONT font_ = nullptr;
+
+  ThemeChoice theme_choice_ = ThemeChoice::kSystem;
+  bool dark_ = false;
+  // Текст строки состояния: в тёмной теме её рисует программа, и текст
+  // системе больше не отдаётся.
+  std::wstring status_text_;
+  HMENU menu_ = nullptr;
 
   std::wstring archive_path_;
   SeekableReaderPtr source_;
@@ -231,9 +264,69 @@ LRESULT MainWindow::Impl::HandleMessage(UINT message, WPARAM wparam,
       OnCommand(LOWORD(wparam));
       return 0;
 
-    case WM_NOTIFY:
-      OnListNotify(reinterpret_cast<LPNMHDR>(lparam));
+    case WM_NOTIFY: {
+      auto* notification = reinterpret_cast<LPNMHDR>(lparam);
+      // Панель инструментов рисует подписи системным цветом текста, и
+      // в тёмной теме они оказались бы чёрными на тёмном.
+      if (notification->hwndFrom == toolbar_ &&
+          notification->code == NM_CUSTOMDRAW) {
+        LRESULT result = CDRF_DODEFAULT;
+        if (DrawToolbar(reinterpret_cast<LPNMTBCUSTOMDRAW>(lparam), &result)) {
+          return result;
+        }
+        return CDRF_DODEFAULT;
+      }
+      OnListNotify(notification);
       return 0;
+    }
+
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:
+    case WM_CTLCOLORLISTBOX: {
+      INT_PTR brush = 0;
+      if (HandleDialogColors(message, wparam, lparam, &brush)) {
+        return static_cast<LRESULT>(brush);
+      }
+      break;
+    }
+
+    case WM_ERASEBKGND:
+      if (dark_) {
+        RECT client = {};
+        GetClientRect(window_, &client);
+        FillRect(reinterpret_cast<HDC>(wparam), &client, SurfaceBrush(true));
+        return 1;
+      }
+      break;
+
+    case WM_MEASUREITEM:
+      if (MeasureMenuItem(reinterpret_cast<MEASUREITEMSTRUCT*>(lparam),
+                          dark_)) {
+        return TRUE;
+      }
+      break;
+
+    case WM_DRAWITEM: {
+      auto* draw = reinterpret_cast<DRAWITEMSTRUCT*>(lparam);
+      if (DrawMenuItem(draw, dark_)) return TRUE;
+      if (draw != nullptr && draw->hwndItem == status_) {
+        DrawStatusPart(draw);
+        return TRUE;
+      }
+      break;
+    }
+
+    case WM_SETTINGCHANGE:
+      // О смене своей темы система сообщает этим же сообщением, назвав
+      // в lparam раздел настроек.
+      if (lparam != 0 &&
+          CompareStringOrdinal(reinterpret_cast<const wchar_t*>(lparam), -1,
+                               L"ImmersiveColorSet", -1, TRUE) == CSTR_EQUAL) {
+        ForgetSystemTheme();
+        if (theme_choice_ == ThemeChoice::kSystem) ApplyTheme();
+      }
+      break;
 
     case WM_DROPFILES: {
       // Перетаскивание архива открывает его, перетаскивание прочих
@@ -380,6 +473,13 @@ void MainWindow::Impl::CreateChildren() {
                             window_, reinterpret_cast<HMENU>(IDC_STATUS_BAR),
                             instance_, nullptr);
 
+  SetWindowSubclass(list_, ListSubclass, 1,
+                    reinterpret_cast<DWORD_PTR>(this));
+  SetWindowSubclass(ListView_GetHeader(list_), HeaderSubclass, 3,
+                    reinterpret_cast<DWORD_PTR>(this));
+  SetWindowSubclass(status_, StatusSubclass, 2,
+                    reinterpret_cast<DWORD_PTR>(this));
+
   // Масштаб становится известен только теперь: он берётся от экрана, на
   // котором оказалось окно.
   ApplyDpi(DpiForWindow(window_));
@@ -427,6 +527,9 @@ void MainWindow::Impl::ApplyDpi(int dpi) {
   }
   LayoutChildren();
 
+  // Панель создана заново и об оформлении ничего не знает.
+  if (window_ != nullptr) ApplyTheme();
+
   // Перерисовать всё целиком. Строка с путём — это STATIC, а он
   // подложку под собой не стирает: после смены шрифта на её месте
   // оставались обе надписи разом, старая под новой.
@@ -458,8 +561,239 @@ void MainWindow::Impl::LayoutChildren() {
 }
 
 void MainWindow::Impl::UpdateStatus(const std::wstring& text) {
-  SendMessageW(status_, SB_SETTEXTW, 0,
-               reinterpret_cast<LPARAM>(text.c_str()));
+  status_text_ = text;
+  if (status_ == nullptr) return;
+
+  if (dark_) {
+    // Текст строки состояния система рисует цветом COLOR_BTNTEXT, то
+    // есть почти чёрным, и задать другой нечем: ни WM_CTLCOLOR*, ни
+    // оформление на неё не действуют. Поэтому часть объявляется
+    // рисуемой вручную, а текст хранится у нас.
+    SendMessageW(status_, SB_SETTEXTW, SBT_OWNERDRAW, 0);
+    InvalidateRect(status_, nullptr, TRUE);
+  } else {
+    SendMessageW(status_, SB_SETTEXTW, 0,
+                 reinterpret_cast<LPARAM>(status_text_.c_str()));
+  }
+}
+
+// --------------------------------------------------------------------------
+// Оформление
+// --------------------------------------------------------------------------
+
+void MainWindow::Impl::ApplyTheme() {
+  dark_ = DarkWanted(theme_choice_);
+  const Palette palette = PaletteFor(dark_);
+
+  ApplyFrameTheme(window_, dark_);
+  ApplyControlTheme(list_, dark_);
+  ApplyControlTheme(ListView_GetHeader(list_), dark_);
+  ApplyControlTheme(toolbar_, dark_);
+  ApplyControlTheme(path_bar_, dark_);
+  ApplyControlTheme(status_, dark_);
+
+  if (list_ != nullptr) {
+    ListView_SetBkColor(list_, palette.window);
+    ListView_SetTextBkColor(list_, palette.window);
+    ListView_SetTextColor(list_, palette.text);
+
+    // Сетка рисуется цветом, который задать нельзя: в тёмной теме она
+    // выходит светлее строк и расчерчивает список ярче самого списка.
+    DWORD extended = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
+    if (!dark_) extended |= LVS_EX_GRIDLINES;
+    ListView_SetExtendedListViewStyle(list_, extended);
+  }
+
+  // Отметка у выбранного оформления ставится до ApplyMenuTheme:
+  // CheckMenuRadioItem задаёт тип пункта целиком, и признак своей
+  // отрисовки надо выставлять после него.
+  if (menu_ != nullptr) {
+    const UINT chosen = theme_choice_ == ThemeChoice::kLight
+                            ? IDM_VIEW_THEME_LIGHT
+                            : theme_choice_ == ThemeChoice::kDark
+                                  ? IDM_VIEW_THEME_DARK
+                                  : IDM_VIEW_THEME_SYSTEM;
+    CheckMenuRadioItem(menu_, IDM_VIEW_THEME_SYSTEM, IDM_VIEW_THEME_DARK,
+                       chosen, MF_BYCOMMAND);
+    ApplyMenuTheme(menu_, dark_);
+    DrawMenuBar(window_);
+  }
+
+  UpdateStatus(status_text_);
+  InvalidateRect(window_, nullptr, TRUE);
+}
+
+void MainWindow::Impl::SetTheme(ThemeChoice choice) {
+  theme_choice_ = choice;
+  SaveThemeChoice(choice);
+  ApplyTheme();
+}
+
+bool MainWindow::Impl::DrawToolbar(LPNMTBCUSTOMDRAW draw, LRESULT* result) {
+  if (!dark_ || draw == nullptr) return false;
+  const Palette palette = PaletteFor(true);
+
+  if (draw->nmcd.dwDrawStage == CDDS_PREPAINT) {
+    FillRect(draw->nmcd.hdc, &draw->nmcd.rc, SurfaceBrush(true));
+    *result = CDRF_NOTIFYITEMDRAW;
+    return true;
+  }
+  if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT) {
+    const UINT state = draw->nmcd.uItemState;
+    if ((state & (CDIS_HOT | CDIS_SELECTED)) != 0) {
+      HBRUSH brush = CreateSolidBrush((state & CDIS_SELECTED) != 0
+                                          ? palette.pressed
+                                          : palette.hot);
+      FillRect(draw->nmcd.hdc, &draw->nmcd.rc, brush);
+      DeleteObject(brush);
+    }
+    draw->clrText =
+        (state & CDIS_DISABLED) != 0 ? palette.dim_text : palette.text;
+    *result = TBCDRF_NOEDGES | TBCDRF_NOBACKGROUND | TBCDRF_NOOFFSET;
+    return true;
+  }
+  return false;
+}
+
+bool MainWindow::Impl::DrawListHeader(LPNMCUSTOMDRAW draw, LRESULT* result) {
+  if (!dark_ || draw == nullptr) return false;
+  const Palette palette = PaletteFor(true);
+
+  if (draw->dwDrawStage == CDDS_PREPAINT) {
+    // Полоса заголовков закрашивается целиком, а не по столбцам: за
+    // последним столбцом остаётся пустое место, и его система рисует
+    // своим цветом — белым прямоугольником поверх тёмного окна.
+    FillRect(draw->hdc, &draw->rc, SurfaceBrush(true));
+    *result = CDRF_NOTIFYITEMDRAW;
+    return true;
+  }
+  if (draw->dwDrawStage != CDDS_ITEMPREPAINT) return false;
+
+  const bool hot = (draw->uItemState & CDIS_HOT) != 0;
+  HBRUSH brush = CreateSolidBrush(hot ? palette.hot : palette.surface);
+  FillRect(draw->hdc, &draw->rc, brush);
+  DeleteObject(brush);
+
+  // Разделитель столбцов: без него заголовки сливаются в одну полосу.
+  RECT separator = draw->rc;
+  separator.left = separator.right - 1;
+  HBRUSH line = CreateSolidBrush(palette.line);
+  FillRect(draw->hdc, &separator, line);
+  DeleteObject(line);
+
+  wchar_t title[128] = {};
+  HDITEMW column = {};
+  column.mask = HDI_TEXT | HDI_FORMAT;
+  column.pszText = title;
+  column.cchTextMax = sizeof(title) / sizeof(title[0]) - 1;
+  Header_GetItem(draw->hdr.hwndFrom, static_cast<int>(draw->dwItemSpec),
+                 &column);
+
+  RECT text = draw->rc;
+  text.left += Scaled(6);
+  text.right -= Scaled(6);
+  SetBkMode(draw->hdc, TRANSPARENT);
+  SetTextColor(draw->hdc, palette.text);
+
+  UINT flags = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS;
+  if ((column.fmt & HDF_RIGHT) != 0) {
+    flags |= DT_RIGHT;
+  } else if ((column.fmt & HDF_CENTER) != 0) {
+    flags |= DT_CENTER;
+  }
+  DrawTextW(draw->hdc, title, -1, &text, flags);
+
+  *result = CDRF_SKIPDEFAULT;
+  return true;
+}
+
+void MainWindow::Impl::DrawStatusPart(const DRAWITEMSTRUCT* draw) {
+  if (draw == nullptr) return;
+  const Palette palette = PaletteFor(dark_);
+
+  FillRect(draw->hDC, &draw->rcItem, SurfaceBrush(dark_));
+  SetBkMode(draw->hDC, TRANSPARENT);
+  SetTextColor(draw->hDC, palette.text);
+
+  HFONT previous = nullptr;
+  if (font_ != nullptr) {
+    previous = static_cast<HFONT>(SelectObject(draw->hDC, font_));
+  }
+  RECT text = draw->rcItem;
+  text.left += Scaled(4);
+  DrawTextW(draw->hDC, status_text_.c_str(), -1, &text,
+            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+  if (previous != nullptr) SelectObject(draw->hDC, previous);
+}
+
+LRESULT CALLBACK MainWindow::Impl::ListSubclass(HWND window, UINT message,
+                                                WPARAM wparam, LPARAM lparam,
+                                                UINT_PTR id, DWORD_PTR data) {
+  (void)id;
+  auto* self = reinterpret_cast<Impl*>(data);
+  if (message == WM_NOTIFY && self != nullptr) {
+    auto* notification = reinterpret_cast<LPNMHDR>(lparam);
+    // Извещения об отрисовке заголовков приходят списку, а не окну:
+    // полоса заголовков — его дочернее окно. Иначе их было бы не
+    // перехватить.
+    if (notification->code == NM_CUSTOMDRAW &&
+        notification->hwndFrom == ListView_GetHeader(window)) {
+      LRESULT result = CDRF_DODEFAULT;
+      if (self->DrawListHeader(reinterpret_cast<LPNMCUSTOMDRAW>(lparam),
+                               &result)) {
+        return result;
+      }
+    }
+  }
+  return DefSubclassProc(window, message, wparam, lparam);
+}
+
+LRESULT CALLBACK MainWindow::Impl::HeaderSubclass(HWND window, UINT message,
+                                                  WPARAM wparam,
+                                                  LPARAM lparam, UINT_PTR id,
+                                                  DWORD_PTR data) {
+  (void)id;
+  auto* self = reinterpret_cast<Impl*>(data);
+  if (message == WM_PAINT && self != nullptr && self->dark_) {
+    const LRESULT result = DefSubclassProc(window, message, wparam, lparam);
+
+    // Место правее последнего столбца полоса заголовков рисует сама и
+    // своим цветом: извещения об отрисовке приходят только на столбцы,
+    // а это не столбец. Белый прямоугольник поверх тёмного окна —
+    // именно он.
+    RECT empty = {};
+    GetClientRect(window, &empty);
+    const int count = Header_GetItemCount(window);
+    RECT last = {};
+    if (count > 0 && Header_GetItemRect(window, count - 1, &last)) {
+      empty.left = last.right;
+    }
+    if (empty.left < empty.right) {
+      HDC context = GetDC(window);
+      if (context != nullptr) {
+        FillRect(context, &empty, SurfaceBrush(true));
+        ReleaseDC(window, context);
+      }
+    }
+    return result;
+  }
+  return DefSubclassProc(window, message, wparam, lparam);
+}
+
+LRESULT CALLBACK MainWindow::Impl::StatusSubclass(HWND window, UINT message,
+                                                  WPARAM wparam,
+                                                  LPARAM lparam, UINT_PTR id,
+                                                  DWORD_PTR data) {
+  (void)id;
+  auto* self = reinterpret_cast<Impl*>(data);
+  if (message == WM_ERASEBKGND && self != nullptr && self->dark_) {
+    // Строка состояния стирает фон сама, системным цветом панелей.
+    RECT client = {};
+    GetClientRect(window, &client);
+    FillRect(reinterpret_cast<HDC>(wparam), &client, SurfaceBrush(true));
+    return 1;
+  }
+  return DefSubclassProc(window, message, wparam, lparam);
 }
 
 void MainWindow::Impl::ShowError(const std::wstring& text) {
@@ -504,13 +838,24 @@ bool MainWindow::Impl::OpenArchive(const std::wstring& path,
   Result<ArchiveReaderPtr> opened =
       Fail(Error::kNotArchive, "формат не определён");
 
-  if (cab::LooksLikeCab(probe, probe_size)) {
+  packed::Method packed_method = packed::Method::kGzip;
+
+  if (packed::LooksLikePacked(probe, probe_size, &packed_method)) {
+    // Внутри gz и bz2 почти всегда tar, и читатель покажет его
+    // содержимым, а не одним элементом.
+    packed::PackedOpenOptions packed_options;
+    packed_options.common = options;
+    packed_options.archive_name = win::WideToUtf8(win::FileName(path));
+    opened = packed::Open(source.value().get(), packed_method, packed_options);
+  } else if (cab::LooksLikeCab(probe, probe_size)) {
     opened = cab::Open(source.value().get(), options);
   } else if (iso::LooksLikeIso(source.value().get())) {
     opened = iso::Open(source.value().get(), options);
+#ifdef ZOR_HAVE_UNRAR
   } else if (rar::LooksLikeRar(probe, probe_size)) {
     // RAR открывается по пути: распаковщик RARLAB работает с файлом сам.
     opened = rar::Open(win::WideToUtf8(path), options);
+#endif
   } else if (sevenzip::LooksLikeSevenZip(probe, probe_size)) {
     opened = sevenzip::Open(source.value().get(), options);
   } else if (zip::LooksLikeZip(probe, probe_size)) {
@@ -1226,7 +1571,8 @@ void MainWindow::Impl::OnCommand(int id) {
       dialog.lStructSize = sizeof(dialog);
       dialog.hwndOwner = window_;
       dialog.lpstrFilter =
-          L"Архивы\0*.zip;*.7z;*.rar;*.tar;*.iso;*.cab;*.jar\0"
+          L"Архивы\0*.zip;*.7z;*.rar;*.tar;*.iso;*.cab;*.jar;*.gz;*.tgz;"
+          L"*.bz2;*.tbz2\0"
           L"Все файлы\0*.*\0";
       dialog.lpstrFile = path;
       dialog.nMaxFile = MAX_PATH;
@@ -1265,6 +1611,18 @@ void MainWindow::Impl::OnCommand(int id) {
 
     case IDM_VIEW_UP:
       NavigateUp();
+      break;
+
+    case IDM_VIEW_THEME_SYSTEM:
+      SetTheme(ThemeChoice::kSystem);
+      break;
+
+    case IDM_VIEW_THEME_LIGHT:
+      SetTheme(ThemeChoice::kLight);
+      break;
+
+    case IDM_VIEW_THEME_DARK:
+      SetTheme(ThemeChoice::kDark);
       break;
 
     case IDM_TOOLS_ASSOC:
@@ -1400,6 +1758,13 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
 
   HMENU view_menu = CreatePopupMenu();
   AppendMenuW(view_menu, MF_STRING, IDM_VIEW_UP, L"На уровень &вверх\tBackspace");
+  AppendMenuW(view_menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(view_menu, MF_STRING, IDM_VIEW_THEME_SYSTEM,
+              L"Оформление: как в &системе");
+  AppendMenuW(view_menu, MF_STRING, IDM_VIEW_THEME_LIGHT,
+              L"Оформление: с&ветлое");
+  AppendMenuW(view_menu, MF_STRING, IDM_VIEW_THEME_DARK,
+              L"Оформление: &тёмное");
   AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(view_menu),
               L"&Вид");
 
@@ -1414,11 +1779,18 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
   AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(help_menu),
               L"&Справка");
 
+  menu_ = menu;
+
   window_ = CreateWindowExW(
       WS_EX_ACCEPTFILES, kWindowClass, kAppTitle, WS_OVERLAPPEDWINDOW,
       CW_USEDEFAULT, CW_USEDEFAULT, 900, 600, nullptr, menu, instance, this);
 
   if (window_ == nullptr) return false;
+
+  // Оформление применяется после создания окна: до него нет ни рамки,
+  // которую красит DWM, ни элементов.
+  theme_choice_ = LoadThemeChoice();
+  ApplyTheme();
 
   // Размер при создании задан в точках базового масштаба: на каком
   // экране окажется окно, до его создания неизвестно. Теперь известно.

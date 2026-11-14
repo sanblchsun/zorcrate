@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "dialog_builder.h"
+#include "theme.h"
 #include "platform/win/assoc.h"
 #include "platform/win/fs.h"
 #include "shell/registration.h"
@@ -94,8 +95,16 @@ std::wstring Apply(HWND dialog) {
 INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
                                  LPARAM lparam) {
   (void)lparam;
+  // Цвета тёмного оформления. В светлой теме обработчик ничего не
+  // делает, и диалог рисует система.
+  INT_PTR colored = 0;
+  if (HandleDialogMessage(dialog, message, wparam, lparam, &colored)) {
+    return colored;
+  }
+
   switch (message) {
     case WM_INITDIALOG: {
+      ApplyDialogTheme(dialog);
       const auto& formats = zor::win::KnownFormats();
       for (size_t i = 0; i < formats.size(); ++i) {
         auto state = zor::win::QueryFormat(formats[i]);
@@ -142,7 +151,7 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
 }  // namespace
 
 bool ShowAssociationsDialog(HWND parent, HINSTANCE instance) {
-  DialogBuilder builder(L"Связать форматы с Zor", 252, 152);
+  DialogBuilder builder(L"Связать форматы с Zor", 252, 170);
 
   builder.AddStatic(
       L"Отмеченные форматы получат значки Zor, а сам он появится в списке "
@@ -159,14 +168,14 @@ bool ShowAssociationsDialog(HWND parent, HINSTANCE instance) {
   }
 
   builder.AddCheckBox(L"Команды Zor в контекстном меню Проводника",
-                      IDC_SHELL_MENU, 14, 92, 226, 12);
+                      IDC_SHELL_MENU, 14, 110, 226, 12);
   builder.AddStatic(
       L"Пункт «Zor»: открыть, извлечь, добавить в архив. Ставится на всю "
       L"машину, поэтому система спросит права администратора.",
-      -1, 24, 106, 216, 20);
+      -1, 24, 124, 216, 20);
 
-  builder.AddButton(L"Применить", IDOK, 122, 124, 56, 14, true);
-  builder.AddButton(L"Отмена", IDCANCEL, 184, 124, 56, 14);
+  builder.AddButton(L"Применить", IDOK, 122, 148, 56, 14, true);
+  builder.AddButton(L"Отмена", IDCANCEL, 184, 148, 56, 14);
 
   return builder.Show(parent, instance, DialogProcedure, 0) == 1;
 }

@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "dialog_builder.h"
+#include "theme.h"
 #include "resource.h"
 
 namespace zor::gui {
@@ -62,8 +63,16 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
   auto* state = reinterpret_cast<DialogState*>(
       GetWindowLongPtrW(dialog, GWLP_USERDATA));
 
+  // Цвета тёмного оформления. В светлой теме обработчик ничего не
+  // делает, и диалог рисует система.
+  INT_PTR colored = 0;
+  if (HandleDialogMessage(dialog, message, wparam, lparam, &colored)) {
+    return colored;
+  }
+
   switch (message) {
     case WM_INITDIALOG: {
+      ApplyDialogTheme(dialog);
       state = reinterpret_cast<DialogState*>(lparam);
       SetWindowLongPtrW(dialog, GWLP_USERDATA, lparam);
 
@@ -91,7 +100,8 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
       if (total != 0) {
         const int permille = static_cast<int>(
             std::min<uint64_t>(done * 1000 / total, 1000));
-        SendMessageW(state->progress_bar, PBM_SETPOS, permille, 0);
+        SendMessageW(state->progress_bar, PBM_SETPOS,
+                     static_cast<WPARAM>(permille), 0);
 
         const int percent = permille / 10;
         SetWindowTextW(dialog,

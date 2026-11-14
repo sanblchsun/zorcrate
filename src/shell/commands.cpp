@@ -22,8 +22,9 @@ HMODULE g_module = nullptr;
 // нельзя: за ней тянется ядро, а эта библиотека живёт внутри Проводника
 // и должна оставаться маленькой. Расхождение ловится проверкой — меню
 // запрашивается для каждого расширения из той таблицы.
-const wchar_t* const kArchiveExtensions[] = {L".zip", L".7z",  L".rar",
-                                             L".tar", L".iso", L".cab"};
+const wchar_t* const kArchiveExtensions[] = {
+    L".zip", L".7z",  L".rar", L".tar", L".iso",  L".cab",
+    L".gz",  L".tgz", L".bz2", L".tbz2", L".tbz", L".taz"};
 
 enum class Kind {
   kRoot,
