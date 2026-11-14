@@ -25,6 +25,12 @@ else()
   message(STATUS "    cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=cmake/mingw-w64-x86_64.cmake")
 endif()
 
+# Номер версии — в код, а не только в сведения о файле: его показывает
+# окно «О программе», его пишет установщик в список установленных
+# программ, им названы файлы поставки.
+configure_file(src/zor_version.h.in "${CMAKE_CURRENT_BINARY_DIR}/zor_version.h"
+               @ONLY)
+
 # --------------------------------------------------------------------------
 # Общие настройки компиляции
 # --------------------------------------------------------------------------
@@ -193,7 +199,7 @@ add_library(zor_core STATIC
   src/zor/format/zip/zip_crypto.cpp
 )
 
-target_include_directories(zor_core PUBLIC src)
+target_include_directories(zor_core PUBLIC src "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(zor_core PUBLIC zor_options)
 
 if(ZOR_HAVE_UNRAR)
@@ -278,6 +284,35 @@ if(WIN32)
 
   configure_file(src/shell/zor-shell.rc.in
                  "${CMAKE_CURRENT_BINARY_DIR}/zor-shell.rc" @ONLY)
+
+  # Груз установщика: поставляемые файлы одним архивом zip. Собирает его
+  # scripts/package.py — сначала программы, потом архив из них, потом
+  # установщик с этим архивом внутри. Без груза установщик тоже
+  # собирается: так его код проверяется компилятором в обычной сборке,
+  # а не раз в выпуск.
+  set(ZOR_SETUP_PAYLOAD "" CACHE FILEPATH
+      "Архив с поставляемыми файлами, встраиваемый в установщик")
+  set(ZOR_SETUP_MANIFEST "${CMAKE_CURRENT_SOURCE_DIR}/src/setup/zor-setup.manifest")
+  if(ZOR_SETUP_PAYLOAD)
+    if(NOT EXISTS "${ZOR_SETUP_PAYLOAD}")
+      message(FATAL_ERROR "ZOR_SETUP_PAYLOAD указывает на несуществующий файл: ${ZOR_SETUP_PAYLOAD}")
+    endif()
+    set(ZOR_SETUP_PAYLOAD_LINE "1 RCDATA \"${ZOR_SETUP_PAYLOAD}\"")
+  else()
+    set(ZOR_SETUP_PAYLOAD_LINE "// груза нет: установщик собран без поставляемых файлов")
+  endif()
+
+  configure_file(src/setup/zor-setup.rc.in
+                 "${CMAKE_CURRENT_BINARY_DIR}/zor-setup.rc" @ONLY)
+  set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/zor-setup.rc"
+               APPEND PROPERTY OBJECT_DEPENDS "${ZOR_ICON_DIR}/zor.ico"
+               "${ZOR_SETUP_MANIFEST}" ${ZOR_SETUP_PAYLOAD})
+
+  configure_file(src/setup/zor-uninstall.rc.in
+                 "${CMAKE_CURRENT_BINARY_DIR}/zor-uninstall.rc" @ONLY)
+  set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/zor-uninstall.rc"
+               APPEND PROPERTY OBJECT_DEPENDS "${ZOR_ICON_DIR}/zor.ico"
+               "${ZOR_SETUP_MANIFEST}")
 endif()
 
 # --------------------------------------------------------------------------
@@ -291,6 +326,7 @@ if(WIN32)
     src/platform/win/disk_sink.cpp
     src/platform/win/assoc.cpp
     src/platform/win/registry.cpp
+    src/platform/win/install.cpp
     src/shell/registration.cpp
   )
 
@@ -302,9 +338,11 @@ if(WIN32)
     _WIN32_WINNT=0x0601   # минимальная поддерживаемая система — Windows 7
   )
 
-  # shell32 — оповещение Проводника о смене значков, shlwapi — опрос
-  # того, чем файл открывается сейчас; и то и другое нужно команде assoc.
-  target_link_libraries(zor_platform PUBLIC zor_core shell32 shlwapi)
+  # shell32 — оповещение Проводника о смене значков и выбор папки,
+  # shlwapi — опрос того, чем файл открывается сейчас, ole32 и uuid —
+  # ярлык в меню «Пуск»: формат .lnk нигде не описан, и записать его
+  # можно только через IShellLink.
+  target_link_libraries(zor_platform PUBLIC zor_core shell32 shlwapi ole32 uuid)
 
   # ----------------------------------------------------------------------
   # Графическая программа
@@ -361,6 +399,39 @@ if(WIN32)
   if(NOT MSVC)
     target_compile_options(zor_cli PRIVATE -municode)
     target_link_options(zor_cli PRIVATE -municode)
+  endif()
+
+  # ----------------------------------------------------------------------
+  # Установщик и программа удаления
+  #
+  # Установщик свой, а не собранный чужим средством: чужое пришлось бы
+  # либо нести в поставке, либо требовать от сборщика, а объяснять,
+  # почему в установщике архиватора оказался ещё чей-то код, нечем.
+  # Поставляемые файлы лежат внутри него архивом zip и распаковываются
+  # тем же кодом, которым Zor распаковывает любой другой архив.
+  # ----------------------------------------------------------------------
+  add_executable(zor_setup WIN32
+    src/setup/setup_main.cpp
+    src/setup/payload.cpp
+    src/gui/dialog_builder.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/zor-setup.rc"
+  )
+  set_target_properties(zor_setup PROPERTIES OUTPUT_NAME "zor-setup")
+  target_include_directories(zor_setup PRIVATE src/gui)
+  target_link_libraries(zor_setup PRIVATE zor_platform)
+
+  add_executable(zor_uninstall WIN32
+    src/setup/uninstall_main.cpp
+    "${CMAKE_CURRENT_BINARY_DIR}/zor-uninstall.rc"
+  )
+  set_target_properties(zor_uninstall PROPERTIES OUTPUT_NAME "zor-uninstall")
+  target_link_libraries(zor_uninstall PRIVATE zor_platform)
+
+  if(NOT MSVC)
+    foreach(target IN ITEMS zor_setup zor_uninstall)
+      target_compile_options(${target} PRIVATE -municode)
+      target_link_options(${target} PRIVATE -municode)
+    endforeach()
   endif()
 
   # ------------------------------------------------------------------------

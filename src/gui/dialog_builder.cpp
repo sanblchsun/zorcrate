@@ -111,6 +111,14 @@ void DialogBuilder::AddCheckBox(const std::wstring& text, int id, int x, int y,
              WS_TABSTOP | BS_AUTOCHECKBOX);
 }
 
+void DialogBuilder::AddRadioButton(const std::wstring& text, int id, int x,
+                                   int y, int width, int height,
+                                   bool first_in_group) {
+  DWORD style = WS_TABSTOP | BS_AUTORADIOBUTTON;
+  if (first_in_group) style |= WS_GROUP;
+  AddControl(kClassButton, text, id, x, y, width, height, style);
+}
+
 void DialogBuilder::AddComboBox(int id, int x, int y, int width, int height) {
   AddControl(kClassComboBox, L"", id, x, y, width, height,
              WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST);

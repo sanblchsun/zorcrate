@@ -34,6 +34,11 @@ class DialogBuilder {
                  int height, bool is_default = false);
   void AddCheckBox(const std::wstring& text, int id, int x, int y, int width,
                    int height);
+  // Переключатели одной группы перечисляются подряд, и у первого из них
+  // first_in_group — true: по этому признаку система понимает, где
+  // группа начинается, и отключает остальные при выборе одного.
+  void AddRadioButton(const std::wstring& text, int id, int x, int y,
+                      int width, int height, bool first_in_group);
   void AddComboBox(int id, int x, int y, int width, int height);
   void AddGroupBox(const std::wstring& text, int x, int y, int width,
                    int height);

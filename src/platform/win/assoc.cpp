@@ -141,13 +141,20 @@ Result<std::wstring> GuiExecutablePath() {
 }
 
 Status RegisterFormats(const std::vector<const FormatAssociation*>& formats) {
+  auto gui = GuiExecutablePath();
+  if (!gui.ok()) return gui.status();
+  return RegisterFormats(formats, gui.value());
+}
+
+Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
+                       const std::wstring& path) {
   if (formats.empty()) {
     return Fail(Error::kInvalidArgument, "не указано ни одного формата");
   }
-
-  auto gui = GuiExecutablePath();
-  if (!gui.ok()) return gui.status();
-  const std::wstring& path = gui.value();
+  if (!PathExists(path)) {
+    return Fail(Error::kIoOpen, "нет " + WideToUtf8(path) +
+                                    ": архивы открывает и значки хранит он");
+  }
   const std::wstring command = OpenCommand(path);
 
   // Сведения о программе целиком. По ним Zor появляется в «Параметрах»,

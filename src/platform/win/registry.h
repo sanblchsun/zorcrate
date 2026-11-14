@@ -9,6 +9,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <string>
 
 #include "zor/zor_status.h"
@@ -27,6 +28,12 @@ Status RegSetString(const std::wstring& subkey, const wchar_t* name,
 // наличие значения.
 bool RegGetString(HKEY root, const std::wstring& subkey, const wchar_t* name,
                   std::wstring* out);
+
+// Записывает число. Нужно там, где система ждёт именно DWORD: в записи
+// о программе такие значения задают, можно ли её чинить и сколько места
+// она занимает.
+Status RegSetDword(HKEY root, const std::wstring& subkey, const wchar_t* name,
+                   uint32_t value);
 
 bool RegKeyExists(HKEY root, const std::wstring& subkey);
 bool RegKeyExists(const std::wstring& subkey);

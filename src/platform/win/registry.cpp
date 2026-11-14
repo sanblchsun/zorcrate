@@ -47,6 +47,28 @@ Status RegSetString(const std::wstring& subkey, const wchar_t* name,
   return RegSetString(HKEY_CURRENT_USER, subkey, name, value);
 }
 
+Status RegSetDword(HKEY root, const std::wstring& subkey, const wchar_t* name,
+                   uint32_t value) {
+  HKEY key = nullptr;
+  LSTATUS code =
+      RegCreateKeyExW(root, subkey.c_str(), 0, nullptr,
+                      REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, nullptr, &key,
+                      nullptr);
+  if (code != ERROR_SUCCESS) {
+    return RegistryError("не создан раздел", root, subkey, code);
+  }
+
+  const DWORD stored = value;
+  code = RegSetValueExW(key, name, 0, REG_DWORD,
+                        reinterpret_cast<const BYTE*>(&stored),
+                        sizeof(stored));
+  RegCloseKey(key);
+  if (code != ERROR_SUCCESS) {
+    return RegistryError("не записано значение в", root, subkey, code);
+  }
+  return Status::Ok();
+}
+
 bool RegGetString(HKEY root, const std::wstring& subkey, const wchar_t* name,
                   std::wstring* out) {
   DWORD bytes = 0;

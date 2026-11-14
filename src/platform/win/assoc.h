@@ -58,6 +58,12 @@ struct AssociationState {
 Result<std::wstring> GuiExecutablePath();
 
 Status RegisterFormats(const std::vector<const FormatAssociation*>& formats);
+
+// То же, но для указанной копии программы. Нужно установщику: он сам
+// лежит в другом месте, а связывать расширения должен с тем zor-gui.exe,
+// который только что поставил.
+Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
+                       const std::wstring& gui_path);
 Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats);
 Result<AssociationState> QueryFormat(const FormatAssociation& format);
 

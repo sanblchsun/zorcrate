@@ -16,6 +16,7 @@
 #include "progress_dialog.h"
 #include "platform/win/fs.h"
 #include "resource.h"
+#include "zor_version.h"
 #include "dpi.h"
 #include "zor/format/sevenzip/sevenzip_writer.h"
 #include "zor/format/zip/zip_writer.h"
@@ -1270,13 +1271,15 @@ void MainWindow::Impl::OnCommand(int id) {
       ShowAssociationsDialog(window_, instance_);
       break;
 
-    case IDM_HELP_ABOUT:
-      MessageBoxW(window_,
-                  L"Zor 0.2.0\n\n"
-                  L"Простой бесплатный архиватор.\n"
-                  L"Открывает zip и tar, создаёт zip с шифрованием.",
-                  kAppTitle, MB_OK | MB_ICONINFORMATION);
+    case IDM_HELP_ABOUT: {
+      const std::wstring about =
+          L"Zor " + std::wstring(zor::kZorVersionWide) +
+          L"\n\nПростой бесплатный архиватор.\n"
+          L"Читает zip, 7z, rar, tar, iso и cab; создаёт zip и 7z.";
+      MessageBoxW(window_, about.c_str(), kAppTitle,
+                  MB_OK | MB_ICONINFORMATION);
       break;
+    }
 
     default:
       break;

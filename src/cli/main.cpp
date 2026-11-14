@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "platform/win/assoc.h"
+#include "zor_version.h"
 #include "platform/win/console.h"
 #include "platform/win/disk_sink.h"
 #include "platform/win/fs.h"
@@ -34,7 +35,7 @@
 
 namespace {
 
-constexpr wchar_t kVersion[] = L"0.2.0";
+constexpr const wchar_t* kVersion = zor::kZorVersionWide;
 
 // --------------------------------------------------------------------------
 // Разбор командной строки

@@ -102,12 +102,20 @@ bool MenuRegistered() {
 Status RegisterMenu() {
   auto library = LibraryPath();
   if (!library.ok()) return library.status();
+  return RegisterMenu(library.value());
+}
+
+Status RegisterMenu(const std::wstring& library) {
+  if (!zor::win::PathExists(library)) {
+    return Fail(Error::kIoOpen, "нет " + zor::win::WideToUtf8(library) +
+                                    ": в ней и живут команды меню");
+  }
   if (!Elevated()) return NeedAdministrator();
 
   const std::wstring clsid = ClassKey();
   ZOR_RETURN_IF_ERROR(RegSetString(kRoot, clsid, nullptr, L"Zor"));
-  ZOR_RETURN_IF_ERROR(RegSetString(kRoot, clsid + L"\\InprocServer32", nullptr,
-                                   library.value()));
+  ZOR_RETURN_IF_ERROR(
+      RegSetString(kRoot, clsid + L"\\InprocServer32", nullptr, library));
   // Потоковая модель обязательна. Без неё система считает библиотеку
   // написанной для одного-единственного потока и обращается к ней через
   // посредника: меню работает, но с задержкой на каждый щелчок.
