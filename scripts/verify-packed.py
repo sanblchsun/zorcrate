@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Сверяет чтение gz и bz2 с эталонными реализациями.
+"""Сверяет чтение gz, bz2 и zip нетипичных методов с эталоном.
 
 Эталон — модули gzip, bz2 и tarfile из Python, то есть zlib, libbz2 и
 независимая реализация tar. Они сжимают, наш код распаковывает, и
@@ -149,6 +149,21 @@ def cases():
                    [("обманка.tar", noise)]))
     # И наоборот: расширение ничего не обещает, а tar внутри есть.
     result.append(("безымянный.gz", gzip_bytes(tar), entries))
+
+    # zip, сжатый не deflate: такие делает 7-Zip, выбирая «ZIP + LZMA»
+    # или «ZIP + BZip2», и в природе они встречаются.
+    import zipfile
+    methods = [("store", zipfile.ZIP_STORED), ("deflate", zipfile.ZIP_DEFLATED),
+               ("bzip2", zipfile.ZIP_BZIP2), ("lzma", zipfile.ZIP_LZMA)]
+    inside = [("большой.txt", text_blob(generator, 50000)),
+              ("малый.txt", b"ok\n"),
+              ("шум.bin", random_bytes(generator, 20000))]
+    for name, method in methods:
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", method) as archive:
+            for entry_name, content in inside:
+                archive.writestr(entry_name, content)
+        result.append((f"метод-{name}.zip", buffer.getvalue(), inside))
 
     return result
 

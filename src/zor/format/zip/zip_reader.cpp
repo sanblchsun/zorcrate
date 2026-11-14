@@ -5,13 +5,42 @@
 #include <vector>
 
 #include "zor/archive/dos_time.h"
+#include "zor/codec/bzip2.h"
 #include "zor/codec/crc32.h"
 #include "zor/codec/inflate.h"
+#if ZOR_HAVE_LZMA
+#include "zor/codec/lzma.h"
+#endif
 #include "zip_crypto.h"
 #include "zip_format.h"
 
 namespace zor::zip {
 namespace {
+
+// Перекачивает ровно столько, сколько обещало оглавление.
+//
+// Распаковщики, которым размер известен заранее, останавливаются сами,
+// но поток может оборваться раньше — и тогда архив повреждён, а не
+// просто короток.
+Status CopyExactly(Reader* source, Writer* target, uint64_t expected,
+                   const std::string& path) {
+  std::vector<uint8_t> buffer(256 * 1024);
+  uint64_t left = expected;
+  while (left > 0) {
+    const size_t chunk =
+        static_cast<size_t>(std::min<uint64_t>(left, buffer.size()));
+    Result<size_t> got = source->Read(buffer.data(), chunk);
+    if (!got.ok()) return got.status();
+    if (got.value() == 0) {
+      return Fail(Error::kUnexpectedEnd,
+                  "данные элемента \"" + path + "\" кончились раньше "
+                  "объявленного размера");
+    }
+    ZOR_RETURN_IF_ERROR(target->Write(buffer.data(), got.value()));
+    left -= got.value();
+  }
+  return Status::Ok();
+}
 
 // --------------------------------------------------------------------------
 // Разобранная запись оглавления
@@ -834,15 +863,53 @@ Status ZipReader::ExtractOneEntry(size_t index, Writer* out,
       ZOR_RETURN_IF_ERROR(counter.Write(buffer.data(), got.value()));
       left -= got.value();
     }
-  } else {
+  } else if (actual_method == method::kDeflate ||
+             actual_method == method::kDeflate64) {
     InflateOptions inflate_options;
     inflate_options.wrapper = DeflateWrapper::kRaw;
+    // Deflate64 — не надстройка: один и тот же поток в двух режимах даёт
+    // разное, поэтому режим задаётся полем метода, а не угадывается.
+    inflate_options.deflate64 = actual_method == method::kDeflate64;
     // Предел вывода: заявленный размер. Так распаковка остановится, если
     // данные пытаются развернуться в большее, чем обещано в оглавлении.
     inflate_options.output_limit = entry.size;
 
     Result<InflateStats> stats = Inflate(&limited, &counter, inflate_options);
     if (!stats.ok()) return stats.status();
+  } else if (actual_method == method::kBzip2) {
+    auto decoder = Bzip2Decoder::Create(&limited);
+    if (!decoder.ok()) return decoder.status();
+    ZOR_RETURN_IF_ERROR(CopyExactly(decoder.value().get(), &counter,
+                                    entry.size, entry.path));
+#if ZOR_HAVE_LZMA
+  } else if (actual_method == method::kLzma) {
+    // В zip перед потоком LZMA лежит свой заголовок: две версии
+    // упаковщика и длина свойств. Сами свойства — те же пять байт, что и
+    // везде.
+    uint8_t header[4] = {};
+    ZOR_RETURN_IF_ERROR(limited.ReadExact(header, sizeof(header)));
+    const size_t properties_size =
+        static_cast<size_t>(header[2]) | (static_cast<size_t>(header[3]) << 8);
+    if (properties_size == 0 || properties_size > 32) {
+      return Fail(Error::kBadFormat,
+                  "элемент \"" + entry.path +
+                      "\": в заголовке LZMA неправдоподобная длина свойств");
+    }
+    std::vector<uint8_t> properties(properties_size);
+    ZOR_RETURN_IF_ERROR(limited.ReadExact(properties.data(), properties_size));
+
+    auto decoder = LzmaDecoder::Create(
+        &limited, LzmaDecoder::Variant::kLzma, properties.data(),
+        properties.size(), entry.size, options_.common.limits.max_dictionary_size);
+    if (!decoder.ok()) return decoder.status();
+    ZOR_RETURN_IF_ERROR(CopyExactly(decoder.value().get(), &counter,
+                                    entry.size, entry.path));
+#endif
+  } else {
+    return Fail(Error::kUnsupportedMethod,
+                "элемент \"" + entry.path + "\" сжат методом " +
+                    MethodName(actual_method) +
+                    ", который пока не поддерживается");
   }
 
   // Код целостности AES: единственная настоящая проверка пароля. Двух
@@ -984,7 +1051,19 @@ const char* MethodName(uint16_t method_id) {
 }
 
 bool IsMethodSupported(uint16_t method_id) {
-  return method_id == method::kStore || method_id == method::kDeflate;
+  switch (method_id) {
+    case method::kStore:
+    case method::kDeflate:
+    case method::kDeflate64:
+    case method::kBzip2:
+      return true;
+#if ZOR_HAVE_LZMA
+    case method::kLzma:
+      return true;
+#endif
+    default:
+      return false;
+  }
 }
 
 bool LooksLikeZip(const uint8_t* data, size_t size) {

@@ -550,7 +550,9 @@ ZOR_TEST(Zip_неизвестный_метод_даёт_понятную_оши�
   ZipBuilder::Options options;
   options.name = "packed.txt";
   options.content = "данные";
-  options.method = 12;   // BZip2, пока не поддержан
+  // Zstandard: его zip знает, а мы пока нет. BZip2 и LZMA, стоявшие
+  // здесь раньше, теперь читаются.
+  options.method = 93;
 
   ZipBuilder builder;
   builder.Add(options);
@@ -564,7 +566,7 @@ ZOR_TEST(Zip_неизвестный_метод_даёт_понятную_оши�
 
   // Метод должен быть назван в описании элемента, чтобы пользователь понял
   // причину.
-  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).method, std::string("BZip2"));
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).method, std::string("Zstandard"));
 
   zor::MemoryWriter out;
   ZOR_EXPECT_ERROR(archive.value()->ExtractOne(0, &out),
@@ -684,4 +686,81 @@ ZOR_TEST(LooksLikeZip_опознаёт_формат) {
 
   const uint8_t noise[] = {0x7F, 'E', 'L', 'F', 0x02, 0x01, 0x01, 0x00};
   ZOR_EXPECT_FALSE(zor::zip::LooksLikeZip(noise, sizeof(noise)));
+}
+
+// --------------------------------------------------------------------------
+// Методы сжатия, которые делает не только Zip, но и 7-Zip
+// --------------------------------------------------------------------------
+//
+// Архивы собраны модулем zipfile из Python, то есть libbz2 и liblzma.
+// Такие zip попадаются в природе: их делает 7-Zip, выбирая «ZIP + LZMA»
+// или «ZIP + BZip2», и архиватор, который их не открывает, в глазах
+// человека просто сломан.
+
+namespace {
+
+// zip с одним файлом «данные.txt» из 780 байт, метод BZip2.
+const char kZipBzip2[] =
+    "504b03042e0000080c0000006f5d57b0d3a53f0000000c03000010000000d0b4d0b0d0"
+    "bdd0bdd18bd0b52e747874425a6839314159265359206d7bee000167c04a0010700040"
+    "1160002000508326204d54469b53da1948b291768650fa8650ed0ca1f8bb9229c28481"
+    "036bdf70504b01022e032e0000080c0000006f5d57b0d3a53f0000000c030000100000"
+    "000000000000000000800100000000d0b4d0b0d0bdd0bdd18bd0b52e747874504b0506"
+    "00000000010001003e0000006d0000000000";
+
+// Тот же файл, метод LZMA: перед потоком лежит свой маленький заголовок.
+const char kZipLzma[] =
+    "504b03043f0002080e0000006f5d57b0d3a5270000000c03000010000000d0b4d0b0d0"
+    "bdd0bdd18bd0b52e747874090405005d000080000068a05627ef703b941f5590158086"
+    "9d3a60d835d41cc82fffffeea50000504b01023f033f0002080e0000006f5d57b0d3a5"
+    "270000000c030000100000000000000000000000800100000000d0b4d0b0d0bdd0bdd1"
+    "8bd0b52e747874504b050600000000010001003e000000550000000000";
+
+std::vector<uint8_t> HexBytes(const std::string& text) {
+  std::vector<uint8_t> bytes;
+  for (size_t i = 0; i + 1 < text.size(); i += 2) {
+    bytes.push_back(
+        static_cast<uint8_t>(std::stoul(text.substr(i, 2), nullptr, 16)));
+  }
+  return bytes;
+}
+
+std::string ExpectedLines() {
+  std::string text;
+  for (int i = 0; i < 60; ++i) text += "строка\n";
+  return text;
+}
+
+}  // namespace
+
+ZOR_TEST(Zip_читает_метод_bzip2) {
+  const std::vector<uint8_t> data = HexBytes(kZipBzip2);
+  zor::MemoryReader source(data);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+
+  ZOR_EXPECT_EQ(archive.value()->EntryCount(), static_cast<size_t>(1));
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).method, std::string("BZip2"));
+
+  zor::MemoryWriter out;
+  ZOR_EXPECT_OK(archive.value()->ExtractOne(0, &out));
+  const std::string got(out.data().begin(), out.data().end());
+  ZOR_EXPECT_EQ(got, ExpectedLines());
+}
+
+ZOR_TEST(Zip_читает_метод_lzma) {
+  const std::vector<uint8_t> data = HexBytes(kZipLzma);
+  zor::MemoryReader source(data);
+  auto archive = zor::zip::Open(&source, zor::OpenOptions());
+  ZOR_EXPECT_TRUE(archive.ok());
+  if (!archive.ok()) return;
+
+  ZOR_EXPECT_EQ(archive.value()->EntryCount(), static_cast<size_t>(1));
+  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).method, std::string("LZMA"));
+
+  zor::MemoryWriter out;
+  ZOR_EXPECT_OK(archive.value()->ExtractOne(0, &out));
+  const std::string got(out.data().begin(), out.data().end());
+  ZOR_EXPECT_EQ(got, ExpectedLines());
 }
