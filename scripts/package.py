@@ -21,6 +21,13 @@ zip_reader, так что в выпуске участвуют и запись, 
 Отдельно проверяется, что программы ни от чего не зависят: однажды
 библиотека расширения оболочки собралась со ссылкой на libc++.dll, и
 Проводник молча отказывался её загружать.
+
+Сборка повторяема: один и тот же код даёт побайтово те же файлы. Для
+этого время сборки не пишется в заголовок программы (ключ сборщика, см.
+cmake/windows-*.cmake), а время файлов в архивах задаётся постоянным —
+датой последнего коммита или переменной SOURCE_DATE_EPOCH. Иначе сумму
+в SHA256SUMS.txt нельзя проверить пересборкой, а это единственный
+способ показать, что в выпуске лежит именно этот исходный код.
 """
 
 import argparse
@@ -70,8 +77,41 @@ def jobs():
     return str(os.cpu_count() or 2)
 
 
+def source_date():
+    """Время, которым помечаются файлы в поставке.
+
+    Берётся дата последнего коммита: для одного и того же кода она одна
+    и та же, а значит, и архивы получаются одинаковыми. Переменная
+    SOURCE_DATE_EPOCH, если задана, важнее — так заведено у всех, кто
+    делает повторяемые сборки.
+    """
+    given = os.environ.get("SOURCE_DATE_EPOCH")
+    if given:
+        return int(given)
+    finished = subprocess.run(["git", "log", "-1", "--format=%ct"], cwd=ROOT,
+                              capture_output=True, text=True)
+    if finished.returncode == 0 and finished.stdout.strip():
+        return int(finished.stdout.strip())
+    return 1700000000
+
+
+def set_times(root, moment):
+    """Одно время на всё дерево: иначе архивы разойдутся на времени."""
+    paths = []
+    for current, directories, files in os.walk(root):
+        paths.extend(os.path.join(current, name) for name in files)
+        paths.extend(os.path.join(current, name) for name in directories)
+    # Каталоги — после файлов: запись файла меняет время каталога.
+    for path in sorted(paths, key=len, reverse=True):
+        os.utime(path, (moment, moment))
+    os.utime(root, (moment, moment))
+
+
 def build_programs(arch, build_dir):
-    run(["cmake", "-B", str(build_dir),
+    # --fresh: настройки сборщика задаются файлом набора инструментов
+    # только при первой настройке каталога, и старый каталог сохранил бы
+    # прежние ключи — в том числе тот, что убирает время из заголовка.
+    run(["cmake", "--fresh", "-B", str(build_dir),
          f"-DCMAKE_TOOLCHAIN_FILE={ARCHITECTURES[arch]}",
          "-DCMAKE_BUILD_TYPE=Release",
          "-DZOR_BUILD_TESTS=OFF",
@@ -113,6 +153,8 @@ def stage(build_dir, staging):
         shutil.copy2(ROOT / name, staging / name)
     for name in DOCUMENT_DIRECTORIES:
         shutil.copytree(ROOT / name, staging / name)
+
+    set_times(staging, source_date())
 
 
 def archive_tool():
@@ -173,6 +215,8 @@ def verify_zip(archive, root, prefix=""):
 
 
 def build_setup(build_dir, payload, destination):
+    # Здесь --fresh не нужен: каталог только что настроен заново, а
+    # добавление груза меняет лишь одну переменную.
     run(["cmake", "-B", str(build_dir), f"-DZOR_SETUP_PAYLOAD={payload}"])
     run(["cmake", "--build", str(build_dir), "-j", jobs(), "--target",
          "zor_setup"])
