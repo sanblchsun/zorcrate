@@ -892,7 +892,10 @@ bool PrintAssocState(
       opens += L" (выбрано в «Параметрах»)";
     }
 
-    out.Line(L"  " + Pad(format->extension, 8) + Pad(format->title, 14) +
+    // Ширина столбца названия — по самому длинному из них плюс пробел:
+    // «Сжатый файл BZ2» в четырнадцать знаков не влезал, и следующий
+    // столбец прирастал к нему без пробела.
+    out.Line(L"  " + Pad(format->extension, 8) + Pad(format->title, 17) +
              Pad(mark, 12) + opens);
   }
   return true;
