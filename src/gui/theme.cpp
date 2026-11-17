@@ -24,6 +24,27 @@ const wchar_t kOurValue[] = L"Theme";
 // Отступ текста в пункте меню и место под отметку слева.
 constexpr int kMenuPadding = 10;
 constexpr int kMenuMarkWidth = 20;
+// Отступ по краям пункта полосы меню: там отметок не бывает.
+constexpr int kMenuBarPadding = 10;
+
+// Строка без знаков подчёркивания буквы: один амперсанд убирается,
+// удвоенный становится одиночным. Нужна при измерении — рисует строку
+// DrawText, и амперсанды в ширину не входят.
+std::wstring WithoutPrefix(const std::wstring& text) {
+  std::wstring result;
+  result.reserve(text.size());
+  for (size_t i = 0; i < text.size(); ++i) {
+    if (text[i] != L'&') {
+      result.push_back(text[i]);
+      continue;
+    }
+    if (i + 1 < text.size() && text[i + 1] == L'&') {
+      result.push_back(L'&');
+      ++i;
+    }
+  }
+  return result;
+}
 
 // Выбор и системная тема спрашиваются на каждом WM_CTLCOLOR*, а это
 // самое частое сообщение в программе: читать реестр столько раз нельзя.
@@ -57,6 +78,11 @@ struct MenuItemText {
   std::wstring label;
   std::wstring shortcut;
   bool radio = false;
+  // Пункт полосы меню, а не выпадающего списка. Различать обязательно:
+  // в полосе нет ни места под отметку слева, ни обозначения горячей
+  // клавиши справа, и отступ под них превратил бы «Файл» в широкий
+  // прямоугольник с подписью, сдвинутой к середине.
+  bool on_bar = false;
 };
 
 // Живут до конца работы программы: пунктов меню десяток, а освобождать
@@ -66,7 +92,7 @@ std::vector<std::unique_ptr<MenuItemText>>& OwnedTexts() {
   return texts;
 }
 
-void WalkMenu(HMENU menu, bool dark) {
+void WalkMenu(HMENU menu, bool dark, bool on_bar) {
   const int count = GetMenuItemCount(menu);
   for (int i = 0; i < count; ++i) {
     wchar_t buffer[256] = {};
@@ -77,7 +103,7 @@ void WalkMenu(HMENU menu, bool dark) {
     item.cch = sizeof(buffer) / sizeof(buffer[0]) - 1;
     if (!GetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &item)) continue;
 
-    if (item.hSubMenu != nullptr) WalkMenu(item.hSubMenu, dark);
+    if (item.hSubMenu != nullptr) WalkMenu(item.hSubMenu, dark, false);
     if ((item.fType & MFT_SEPARATOR) != 0) continue;
 
     auto* kept = reinterpret_cast<MenuItemText*>(item.dwItemData);
@@ -103,6 +129,7 @@ void WalkMenu(HMENU menu, bool dark) {
       // пункта целиком и этот признак сбрасывает. Пункт без него и без
       // строки у системы оказался бы пустым.
       kept->radio = (item.fType & MFT_RADIOCHECK) != 0;
+      kept->on_bar = on_bar;
 
       MENUITEMINFOW change = {};
       change.cbSize = sizeof(change);
@@ -245,8 +272,24 @@ void ApplyFrameTheme(HWND window, bool dark) {
 
 void ApplyControlTheme(HWND control, bool dark) {
   if (control == nullptr) return;
-  ZOR_UNUSED_OK(
-      SetWindowTheme(control, dark ? L"DarkMode_Explorer" : nullptr, nullptr));
+  if (!dark) {
+    ZOR_UNUSED_OK(SetWindowTheme(control, nullptr, nullptr));
+    return;
+  }
+
+  // Имя оформления зависит от вида элемента. «DarkMode_Explorer» знают
+  // список, его полоса заголовков и полосы прокрутки; поле ввода и
+  // выпадающий список — нет, и остаются белыми прямоугольниками посреди
+  // тёмного окна. Для них у системы заведено отдельное имя,
+  // «DarkMode_CFD»: так покрашены поля в окнах самого Проводника.
+  wchar_t name[64] = {};
+  GetClassNameW(control, name, sizeof(name) / sizeof(name[0]) - 1);
+  const bool field =
+      CompareStringOrdinal(name, -1, L"Edit", -1, TRUE) == CSTR_EQUAL ||
+      CompareStringOrdinal(name, -1, L"ComboBox", -1, TRUE) == CSTR_EQUAL;
+
+  ZOR_UNUSED_OK(SetWindowTheme(
+      control, field ? L"DarkMode_CFD" : L"DarkMode_Explorer", nullptr));
 }
 
 // --------------------------------------------------------------------------
@@ -262,7 +305,9 @@ void ApplyMenuTheme(HMENU menu, bool dark) {
   info.hbrBack = dark ? SurfaceBrush(true) : nullptr;
   ZOR_UNUSED_OK(SetMenuInfo(menu, &info));
 
-  WalkMenu(menu, dark);
+  // Полосой меню считается то меню, которое передали сюда: вложенные
+  // обходятся как выпадающие.
+  WalkMenu(menu, dark, true);
 }
 
 bool MeasureMenuItem(MEASUREITEMSTRUCT* measure, bool dark) {
@@ -277,19 +322,24 @@ bool MeasureMenuItem(MEASUREITEMSTRUCT* measure, bool dark) {
   std::wstring whole = text->label;
   if (!text->shortcut.empty()) whole += L"      " + text->shortcut;
 
+  // Знак подчёркивания буквы в ширину не входит: его рисует DrawText из
+  // амперсанда, а сам амперсанд в строке остаётся и ширину завышает.
+  const std::wstring measured = WithoutPrefix(whole);
+
   SIZE size = {};
-  GetTextExtentPoint32W(screen, whole.c_str(),
-                        static_cast<int>(whole.size()), &size);
+  GetTextExtentPoint32W(screen, measured.c_str(),
+                        static_cast<int>(measured.size()), &size);
   TEXTMETRICW metrics = {};
   GetTextMetricsW(screen, &metrics);
 
   SelectObject(screen, previous);
   ReleaseDC(nullptr, screen);
 
-  measure->itemWidth =
-      static_cast<UINT>(size.cx + kMenuMarkWidth + kMenuPadding);
-  measure->itemHeight =
-      static_cast<UINT>(std::max<LONG>(size.cy, metrics.tmHeight) + 8);
+  const LONG side = text->on_bar ? kMenuBarPadding * 2
+                                 : kMenuMarkWidth + kMenuPadding;
+  measure->itemWidth = static_cast<UINT>(size.cx + side);
+  measure->itemHeight = static_cast<UINT>(
+      std::max<LONG>(size.cy, metrics.tmHeight) + (text->on_bar ? 6 : 8));
   return true;
 }
 
@@ -312,11 +362,25 @@ bool DrawMenuItem(DRAWITEMSTRUCT* draw, bool dark) {
   SetBkMode(draw->hDC, TRANSPARENT);
   SetTextColor(draw->hDC, disabled ? palette.dim_text : palette.text);
 
+  // Подчёркнутая буква показывается только тогда, когда система о ней
+  // просит: до нажатия Alt подчёркиваний в окне нет вовсе, и рисовать
+  // их всегда — значит отличаться от всех прочих окон.
+  const UINT prefix =
+      (draw->itemState & ODS_NOACCEL) != 0 ? DT_HIDEPREFIX : 0;
+
+  if (text->on_bar) {
+    RECT label = draw->rcItem;
+    DrawTextW(draw->hDC, text->label.c_str(), -1, &label,
+              DT_SINGLELINE | DT_VCENTER | DT_CENTER | prefix);
+    SelectObject(draw->hDC, previous);
+    return true;
+  }
+
   if ((draw->itemState & ODS_CHECKED) != 0) {
     RECT mark = draw->rcItem;
     mark.left += 4;
     mark.right = mark.left + kMenuMarkWidth;
-    DrawTextW(draw->hDC, text->radio ? L"•" : L"✓", -1, &mark,
+    DrawTextW(draw->hDC, text->radio ? L"\u2022" : L"\u2713", -1, &mark,
               DT_SINGLELINE | DT_VCENTER | DT_CENTER);
   }
 
@@ -324,12 +388,12 @@ bool DrawMenuItem(DRAWITEMSTRUCT* draw, bool dark) {
   label.left += kMenuMarkWidth + 4;
   label.right -= kMenuPadding;
   DrawTextW(draw->hDC, text->label.c_str(), -1, &label,
-            DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+            DT_SINGLELINE | DT_VCENTER | DT_LEFT | prefix);
 
   if (!text->shortcut.empty()) {
     SetTextColor(draw->hDC, palette.dim_text);
     DrawTextW(draw->hDC, text->shortcut.c_str(), -1, &label,
-              DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+              DT_SINGLELINE | DT_VCENTER | DT_RIGHT | prefix);
   }
 
   SelectObject(draw->hDC, previous);
@@ -393,27 +457,47 @@ bool DrawButton(LPNMCUSTOMDRAW draw, LRESULT* result) {
   wchar_t label[256] = {};
   GetWindowTextW(button, label, sizeof(label) / sizeof(label[0]) - 1);
 
+  // Подчёркивание буквы и рамку фокуса система показывает не всегда:
+  // пока человек не трогал клавиатуру, их нет. Спрашивается это у самой
+  // кнопки, и ответ надо соблюдать — иначе наша отрисовка выделяется
+  // подчёркиваниями там, где у остальных окон их нет.
+  const UINT ui_state =
+      static_cast<UINT>(SendMessageW(button, WM_QUERYUISTATE, 0, 0));
+  const UINT prefix =
+      (ui_state & UISF_HIDEACCEL) != 0 ? DT_HIDEPREFIX : 0;
+
+  // Ширина меряется без амперсандов: их рисует DrawText подчёркиванием,
+  // а в измерение они вошли бы лишними знаками.
+  const std::wstring plain = WithoutPrefix(label);
+
   if (group) {
-    // Рамка с подписью в разрыве сверху.
-    SIZE caption = {};
-    GetTextExtentPoint32W(draw->hdc, label, lstrlenW(label), &caption);
+    // Размер подписи спрашивается у той же DrawText, которая её и
+    // нарисует: измерение по ширине знаков оказывается на несколько
+    // точек короче, и рамка упирается в последнюю букву.
+    RECT caption = {0, 0, 0x4000, 0x100};
+    DrawTextW(draw->hdc, label, -1, &caption,
+              DT_LEFT | DT_TOP | DT_SINGLELINE | DT_CALCRECT | prefix);
+    const LONG caption_width = caption.right - caption.left;
+    const LONG caption_height = caption.bottom - caption.top;
 
     RECT frame = draw->rc;
-    frame.top += caption.cy / 2;
+    frame.top += caption_height / 2;
     HBRUSH line = CreateSolidBrush(palette.line);
     FrameRect(draw->hdc, &frame, line);
     DeleteObject(line);
 
+    // Разрыв шире подписи: по шесть точек с каждой стороны.
     RECT gap = draw->rc;
     gap.left += 8;
-    gap.right = gap.left + caption.cx + 8;
-    gap.bottom = gap.top + caption.cy;
+    gap.right = gap.left + caption_width + 12;
+    gap.bottom = gap.top + caption_height;
     FillRect(draw->hdc, &gap, SurfaceBrush(true));
 
     RECT text = gap;
-    text.left += 4;
+    text.left += 6;
     SetTextColor(draw->hdc, ink);
-    DrawTextW(draw->hdc, label, -1, &text, DT_LEFT | DT_TOP | DT_SINGLELINE);
+    DrawTextW(draw->hdc, label, -1, &text,
+              DT_LEFT | DT_TOP | DT_SINGLELINE | prefix);
   } else {
     const bool marked =
         SendMessageW(button, BM_GETCHECK, 0, 0) == BST_CHECKED;
@@ -472,12 +556,14 @@ bool DrawButton(LPNMCUSTOMDRAW draw, LRESULT* result) {
     text.left = box.right + 6;
     SetTextColor(draw->hdc, ink);
     DrawTextW(draw->hdc, label, -1, &text,
-              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+              DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | prefix);
 
-    if ((draw->uItemState & CDIS_FOCUS) != 0) {
+    if ((draw->uItemState & CDIS_FOCUS) != 0 &&
+        (ui_state & UISF_HIDEFOCUS) == 0) {
       RECT focus = text;
       SIZE size = {};
-      GetTextExtentPoint32W(draw->hdc, label, lstrlenW(label), &size);
+      GetTextExtentPoint32W(draw->hdc, plain.c_str(),
+                            static_cast<int>(plain.size()), &size);
       focus.right = focus.left + size.cx + 2;
       DrawFocusRect(draw->hdc, &focus);
     }

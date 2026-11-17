@@ -96,6 +96,22 @@ std::wstring FormatTimestamp(const Timestamp& stamp) {
   return buffer;
 }
 
+// Включает или убирает объёмную рамку элемента.
+//
+// Рисует её система своими цветами, и при тёмной теме это белая черта
+// поверх тёмного окна — ни оформление, ни WM_CTLCOLOR* на неё не
+// действуют. Убирается она только снятием признака.
+void SetFrameEdge(HWND control, LONG_PTR bit, bool on) {
+  if (control == nullptr) return;
+  const LONG_PTR style = GetWindowLongPtrW(control, GWL_EXSTYLE);
+  const LONG_PTR wanted = on ? (style | bit) : (style & ~bit);
+  if (wanted == style) return;
+  SetWindowLongPtrW(control, GWL_EXSTYLE, wanted);
+  SetWindowPos(control, nullptr, 0, 0, 0, 0,
+               SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE |
+                   SWP_FRAMECHANGED);
+}
+
 // Запрашивает у пользователя каталог.
 bool AskForDirectory(HWND owner, const std::wstring& title,
                      std::wstring* result) {
@@ -179,6 +195,7 @@ class MainWindow::Impl {
   bool DrawToolbar(LPNMTBCUSTOMDRAW draw, LRESULT* result);
   bool DrawListHeader(LPNMCUSTOMDRAW draw, LRESULT* result);
   void DrawStatusPart(const DRAWITEMSTRUCT* draw);
+  void PaintMenuBarEdge();
 
   // Полоса с заголовками столбцов и строка состояния рисуют текст
   // системным цветом, и перекрасить их иначе нельзя: первой приходят
@@ -283,6 +300,17 @@ LRESULT MainWindow::Impl::HandleMessage(UINT message, WPARAM wparam,
     }
 
     case WM_CTLCOLORSTATIC:
+      // Строка с местом внутри архива — поле, а не панель: цвет у неё
+      // тот же, что у списка. Без рамки, которую в тёмной теме пришлось
+      // убрать, иначе она сливалась бы с панелью над собой.
+      if (dark_ && reinterpret_cast<HWND>(lparam) == path_bar_) {
+        const Palette palette = PaletteFor(true);
+        auto context = reinterpret_cast<HDC>(wparam);
+        SetTextColor(context, palette.text);
+        SetBkColor(context, palette.window);
+        return reinterpret_cast<LRESULT>(WindowBrush(true));
+      }
+      [[fallthrough]];
     case WM_CTLCOLORBTN:
     case WM_CTLCOLOREDIT:
     case WM_CTLCOLORLISTBOX: {
@@ -317,6 +345,23 @@ LRESULT MainWindow::Impl::HandleMessage(UINT message, WPARAM wparam,
         return TRUE;
       }
       break;
+    }
+
+    case WM_NCPAINT: {
+      // Полоса меню лежит вне клиентской области, и под ней система
+      // проводит черту цветом окна — при тёмной теме это белая линия
+      // во всю ширину. Другого способа её убрать нет: рисует её
+      // обработчик по умолчанию, и запретить ему нельзя, можно только
+      // закрасить следом.
+      const LRESULT drawn = DefWindowProcW(window_, message, wparam, lparam);
+      PaintMenuBarEdge();
+      return drawn;
+    }
+
+    case WM_NCACTIVATE: {
+      const LRESULT drawn = DefWindowProcW(window_, message, wparam, lparam);
+      PaintMenuBarEdge();
+      return drawn;
     }
 
     case WM_SETTINGCHANGE:
@@ -588,6 +633,8 @@ void MainWindow::Impl::ApplyTheme() {
   const Palette palette = PaletteFor(dark_);
 
   ApplyFrameTheme(window_, dark_);
+  SetFrameEdge(list_, WS_EX_CLIENTEDGE, !dark_);
+  SetFrameEdge(path_bar_, WS_EX_STATICEDGE, !dark_);
   ApplyControlTheme(list_, dark_);
   ApplyControlTheme(ListView_GetHeader(list_), dark_);
   ApplyControlTheme(toolbar_, dark_);
@@ -619,6 +666,7 @@ void MainWindow::Impl::ApplyTheme() {
                        chosen, MF_BYCOMMAND);
     ApplyMenuTheme(menu_, dark_);
     DrawMenuBar(window_);
+    PaintMenuBarEdge();
   }
 
   UpdateStatus(status_text_);
@@ -651,7 +699,13 @@ bool MainWindow::Impl::DrawToolbar(LPNMTBCUSTOMDRAW draw, LRESULT* result) {
     }
     draw->clrText =
         (state & CDIS_DISABLED) != 0 ? palette.dim_text : palette.text;
-    *result = TBCDRF_NOEDGES | TBCDRF_NOBACKGROUND | TBCDRF_NOOFFSET;
+    // TBCDRF_USECDCOLORS обязателен, и это главное здесь. Без него панель
+    // при включённом оформлении рисует подпись не заданным цветом, а
+    // цветом оформления, то есть почти чёрным: заданный цвет она просто
+    // не спрашивает. Подписи оказываются чёрными на тёмной панели —
+    // измерено, самая светлая точка подписи совпадала с фоном.
+    *result = TBCDRF_NOEDGES | TBCDRF_NOBACKGROUND | TBCDRF_NOOFFSET |
+              TBCDRF_USECDCOLORS;
     return true;
   }
   return false;
@@ -707,6 +761,30 @@ bool MainWindow::Impl::DrawListHeader(LPNMCUSTOMDRAW draw, LRESULT* result) {
 
   *result = CDRF_SKIPDEFAULT;
   return true;
+}
+
+// Закрашивает черту под полосой меню цветом панелей.
+void MainWindow::Impl::PaintMenuBarEdge() {
+  if (!dark_ || window_ == nullptr) return;
+
+  MENUBARINFO info = {};
+  info.cbSize = sizeof(info);
+  if (!GetMenuBarInfo(window_, OBJID_MENU, 0, &info)) return;
+
+  RECT window = {};
+  if (!GetWindowRect(window_, &window)) return;
+
+  HDC context = GetWindowDC(window_);
+  if (context == nullptr) return;
+
+  // Координаты полосы система отдаёт экранные, а рисуем мы в своих.
+  RECT line = {};
+  line.left = info.rcBar.left - window.left;
+  line.right = info.rcBar.right - window.left;
+  line.top = info.rcBar.bottom - window.top;
+  line.bottom = line.top + 1;
+  FillRect(context, &line, SurfaceBrush(true));
+  ReleaseDC(window_, context);
 }
 
 void MainWindow::Impl::DrawStatusPart(const DRAWITEMSTRUCT* draw) {
@@ -1693,7 +1771,8 @@ void MainWindow::Impl::OnCommand(int id) {
       const std::wstring about =
           L"Zor " + std::wstring(zor::kZorVersionWide) +
           L"\n\nПростой бесплатный архиватор.\n"
-          L"Читает zip, 7z, rar, tar, iso и cab; создаёт zip и 7z.";
+          L"Читает zip, 7z, rar, tar, iso, cab, gz и bz2;\n"
+          L"создаёт zip, 7z, tar и tar.gz.";
       MessageBoxW(window_, about.c_str(), kAppTitle,
                   MB_OK | MB_ICONINFORMATION);
       break;

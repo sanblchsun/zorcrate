@@ -75,6 +75,21 @@ public struct Info {
 public static extern System.IntPtr SHGetFileInfoW(string path, uint attributes,
                                                   ref Info info, uint size,
                                                   uint flags);
+
+[DllImport("shlwapi.dll", CharSet=CharSet.Unicode)]
+public static extern int AssocQueryStringW(int flags, int str, string assoc,
+    string extra, System.Text.StringBuilder result, ref uint size);
+
+// Чем система откроет такой файл. Записи в реестре могут быть на месте
+// все до одной, а открывать файл будет по-прежнему другая программа:
+// именно это и означало «связать форматы не работает».
+public static string Executable(string ext) {
+  System.Text.StringBuilder buffer = new System.Text.StringBuilder(512);
+  uint size = 512;
+  // 2 — ASSOCSTR_EXECUTABLE.
+  if (AssocQueryStringW(0, 2, ext, null, buffer, ref size) != 0) return "";
+  return buffer.ToString();
+}
 "@
 
 if (-not (Test-Path HKCR:)) {
@@ -274,28 +289,62 @@ try {
          ($hashes.Values -notcontains $program)) `
         "различных значков $distinct, а номеров в таблице $wanted"
 
-  # Занятые расширения остаются у прежних хозяев, свободные достаются нам.
-  $stolen = ""
+  # Связывание назначает расширение нашему типу файла — ради этого всё
+  # и делается. Нетронутым остаётся одно: выбор, сделанный человеком в
+  # «Параметрах» Windows. Он хранится в UserChoice с проверочной
+  # подписью, и подделывать её Zor не станет.
+  $wrong = ""
   $claimed = @()
+  $kept = @()
   foreach ($format in $formats) {
     $was = $before[$format.ext]
-    $busy = $was.choice -or ($was.all -and $was.all -ne $format.progid)
-    if ($busy) {
-      if ((RegDefault "HKCR:\$($format.ext)") -ne $was.all -or
-          (RegValue "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$($format.ext)\UserChoice" "ProgId") -ne $was.choice) {
-        $stolen += "$($format.ext) "
+    $choicePath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\$($format.ext)\UserChoice"
+    if ($was.choice) {
+      $kept += $format.ext
+      if ((RegValue $choicePath "ProgId") -ne $was.choice) {
+        $wrong += "$($format.ext)(выбор в «Параметрах» перебит) "
       }
+      if ((RegDefault "HKCU:\Software\Classes\$($format.ext)") -ne $was.user) {
+        $wrong += "$($format.ext)(назначение тронуто) "
+      }
+      continue
+    }
+    if ((RegDefault "HKCU:\Software\Classes\$($format.ext)") -eq $format.progid) {
+      $claimed += $format.ext
     } else {
-      if ((RegDefault "HKCU:\Software\Classes\$($format.ext)") -eq $format.progid) {
-        $claimed += $format.ext
-      } else {
-        $stolen += "$($format.ext)(не занято) "
-      }
+      $wrong += "$($format.ext)(не связано) "
     }
   }
-  Check "чужое не отобрано, свободное занято" ($stolen -eq "") $stolen
-  Write-Output ("      занято свободных: " +
-                $(if ($claimed.Count) { $claimed -join " " } else { "нет" }))
+  Check "расширения связаны, выбор в «Параметрах» не тронут" ($wrong -eq "") $wrong
+  Write-Output ("      связано: " +
+                $(if ($claimed.Count) { $claimed -join " " } else { "нет" }) +
+                "; оставлено за выбором человека: " +
+                $(if ($kept.Count) { $kept -join " " } else { "нет" }))
+
+  # Главная проверка всей затеи: чем система откроет такой файл. Записи
+  # могут быть на месте все до одной, а открывать файл будет прежняя
+  # программа — именно так выглядело «связать форматы не работает».
+  $opens = ""
+  foreach ($format in $formats) {
+    if ($claimed -notcontains $format.ext) { continue }
+    $exe = [Zor.Sys]::Executable($format.ext)
+    if ($exe -notlike "*zor-gui.exe") { $opens += "$($format.ext): «$exe» " }
+  }
+  Check "система открывает такие файлы через Zor" ($opens -eq "") $opens
+
+  # Прежнее назначение запомнено: без этого отмена связи умела бы
+  # только стирать, а не возвращать как было.
+  $forgotten = ""
+  foreach ($format in $formats) {
+    if ($claimed -notcontains $format.ext) { continue }
+    $wasUser = $before[$format.ext].user
+    if ($wasUser -eq $null) { $wasUser = "" }
+    $remembered = RegValue "HKCU:\Software\Zor\Associations" $format.ext
+    if ($remembered -eq $null -or $remembered -ne $wasUser) {
+      $forgotten += "$($format.ext): запомнено «$remembered», было «$wasUser» "
+    }
+  }
+  Check "прежнее назначение запомнено" ($forgotten -eq "") $forgotten
 
   # То, что увидит Проводник. Проверяется только у занятых нами: у
   # остальных тип файла принадлежит другой программе, и это правильно.
@@ -343,8 +392,38 @@ try {
   }
   Check "Проводник рисует наш значок" $drawn $differs
 
+  # Выбор, сделанный в «Параметрах», Zor обязан оставить в покое.
+  # Настоящий такой выбор подделать нельзя — он подписан, — но проверке
+  # хватает самой записи: распознаёт её Zor по имени ProgId, и именно
+  # эта ветка кода и проверяется. Расширение взято то, которого в
+  # системе не касается никто: .tgz.
+  $probe = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.tgz\UserChoice"
+  try {
+    & $zor assoc off .tgz 2>&1 | Out-Null
+    New-Item -Path $probe -Force | Out-Null
+    Set-ItemProperty -LiteralPath $probe -Name ProgId -Value "ЧужаяПрограмма"
+    $text = & $zor assoc on .tgz 2>&1 | Out-String
+    $assigned = RegDefault "HKCU:\Software\Classes\.tgz"
+    Check "выбор в «Параметрах» не перебивается" `
+          ($assigned -ne "Zor.tgz") ("назначено: " + $assigned)
+    Check "про выбор в «Параметрах» сказано" `
+          ($text -match "Оставлено как есть" -and $text -match "\.tgz") `
+          $text.Trim()
+  } finally {
+    Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue
+  }
+
   $text = & $zor assoc off 2>&1 | Out-String
   Check "отмена прошла" ($LASTEXITCODE -eq 0) $text.Trim()
+
+  # Чем система открывает файл после отмены: тем же, чем до связывания.
+  $returned = ""
+  foreach ($format in $formats) {
+    if ($claimed -notcontains $format.ext) { continue }
+    $exe = [Zor.Sys]::Executable($format.ext)
+    if ($exe -like "*zor-gui.exe") { $returned += "$($format.ext) " }
+  }
+  Check "после отмены файлы открывает уже не Zor" ($returned -eq "") $returned
 
   $left = ""
   foreach ($format in $formats) {
@@ -355,7 +434,14 @@ try {
       $left += "$($format.ext)/OpenWithProgids "
     }
   }
-  if (Test-Path "HKCU:\Software\Zor") { $left += "Software\Zor " }
+  # Раздел Software\Zor целиком не проверяется: в нём лежит ещё и выбор
+  # оформления, а отмена связи расширений к нему отношения не имеет.
+  if (Test-Path "HKCU:\Software\Zor\Capabilities") {
+    $left += "Software\Zor\Capabilities "
+  }
+  if (Test-Path "HKCU:\Software\Zor\Associations") {
+    $left += "Software\Zor\Associations "
+  }
   if (RegValue "HKCU:\Software\RegisteredApplications" "Zor") {
     $left += "RegisteredApplications\Zor "
   }

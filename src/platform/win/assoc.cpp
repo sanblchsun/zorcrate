@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 
@@ -20,6 +21,11 @@ constexpr wchar_t kApplication[] =
 constexpr wchar_t kCapabilities[] = L"Software\\Zor\\Capabilities";
 constexpr wchar_t kRegistered[] = L"Software\\RegisteredApplications";
 constexpr wchar_t kAppName[] = L"Zor";
+// Прежние назначения расширений: по значению на расширение, имя
+// значения — само расширение. Наличие значения означает, что назначение
+// менял Zor; пустая строка — что до него расширение в этой ветви не
+// было назначено никому.
+constexpr wchar_t kBackup[] = L"Software\\Zor\\Associations";
 
 std::wstring IconReference(const std::wstring& gui, int icon) {
   // Отрицательное число — номер ресурса, а не порядковый номер значка
@@ -86,12 +92,16 @@ bool IsClaimed(const FormatAssociation& format) {
   return HasUserChoice(format) || !AssignedType(format).empty();
 }
 
-// Можно ли назначить расширение нашему типу: оно либо не занято никем,
-// либо занято уже нами.
-bool CanClaim(const FormatAssociation& format) {
-  if (HasUserChoice(format)) return false;
-  const std::wstring type = AssignedType(format);
-  return type.empty() || type == format.progid;
+// Что назначено расширению в ветви текущего пользователя — ровно то
+// значение, которое мы перебиваем и обязаны вернуть при отмене.
+// Отдельно от AssignedType: та смотрит ещё и в ветвь всей машины, а
+// вернуть мы можем только своё.
+std::wstring OwnAssignedType(const FormatAssociation& format) {
+  std::wstring type;
+  ZOR_UNUSED_OK(RegGetString(HKEY_CURRENT_USER,
+                             std::wstring(kClasses) + format.extension, nullptr,
+                             &type));
+  return type;
 }
 
 }  // namespace
@@ -147,14 +157,17 @@ Result<std::wstring> GuiExecutablePath() {
   return gui;
 }
 
-Status RegisterFormats(const std::vector<const FormatAssociation*>& formats) {
+Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
+                       RegisterReport* report) {
   auto gui = GuiExecutablePath();
   if (!gui.ok()) return gui.status();
-  return RegisterFormats(formats, gui.value());
+  return RegisterFormats(formats, gui.value(), report);
 }
 
 Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
-                       const std::wstring& path) {
+                       const std::wstring& path, RegisterReport* report) {
+  if (report != nullptr) report->kept_by_user.clear();
+
   if (formats.empty()) {
     return Fail(Error::kInvalidArgument, "не указано ни одного формата");
   }
@@ -190,9 +203,9 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
     ZOR_RETURN_IF_ERROR(
         RegSetString(progid + L"\\shell\\open\\command", nullptr, command));
 
-    // Предложение, а не назначение: имя нашего типа добавляется в список
-    // OpenWithProgids, а значение по умолчанию у расширения — то самое,
-    // которым и назначается обработчик, — не трогается.
+    // Zor в списке «Открыть с помощью» для этого расширения. Нужно и
+    // тогда, когда расширение достанется нам целиком: из этого списка
+    // человек выбирает, чем открыть файл в обход назначенного типа.
     ZOR_RETURN_IF_ERROR(
         RegSetString(std::wstring(kClasses) + format->extension +
                      L"\\OpenWithProgids",
@@ -204,16 +217,34 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
                                      L"\\FileAssociations",
                                  format->extension, format->progid));
 
-    // Занимается только то, что никем не занято.
+    // Собственно связь: расширение назначается нашему типу файла.
     //
-    // Без этого значок формата не появится вовсе: Проводник рисует файл
-    // значком того типа, который для расширения назначен, а список
-    // «Открыть с помощью» на вид файла не влияет никак. Перехватывать
-    // чужое нельзя — но и оставлять .7z безымянным файлом, который не
-    // открывает никто, значило бы сделать работу наполовину.
-    if (CanClaim(*format)) {
-      ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kClasses) + format->extension,
-                                   nullptr, format->progid));
+    // Ради этого всё и делается. Значок Проводник берёт у назначенного
+    // типа, и двойным щелчком открывает его же; список «Открыть с
+    // помощью» на вид файла не влияет никак.
+    //
+    // Единственное, перед чем мы отступаем, — выбор, сделанный
+    // человеком в «Параметрах». Он хранится в UserChoice с проверочной
+    // подписью, старше любой записи в реестре, и подделывать его мы не
+    // станем. Расширение при этом остаётся связанным наполовину: Zor
+    // в списке есть, открывать не открывает; об этом и сообщается.
+    if (HasUserChoice(*format)) {
+      if (report != nullptr) {
+        report->kept_by_user.push_back(format->extension);
+      }
+      continue;
+    }
+
+    const std::wstring previous = OwnAssignedType(*format);
+    if (previous != format->progid) {
+      // Прежнее значение запоминается до записи своего: иначе отменить
+      // связь можно было бы только стиранием, а стирание — не то же
+      // самое, что возврат к тому, что было.
+      ZOR_RETURN_IF_ERROR(
+          RegSetString(kBackup, format->extension, previous));
+      ZOR_RETURN_IF_ERROR(RegSetString(
+          std::wstring(kClasses) + format->extension, nullptr,
+          format->progid));
     }
   }
 
@@ -238,9 +269,22 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
     std::wstring assigned;
     if (RegGetString(HKEY_CURRENT_USER, extension, nullptr, &assigned) &&
         assigned == format->progid) {
-      ZOR_UNUSED_OK(
-          RegDeleteKeyValueW(HKEY_CURRENT_USER, extension.c_str(), nullptr));
+      std::wstring previous;
+      const bool remembered = RegGetString(HKEY_CURRENT_USER, kBackup,
+                                           format->extension, &previous);
+      if (remembered && !previous.empty()) {
+        // Было назначено другой программе — возвращаем ей.
+        ZOR_UNUSED_OK(RegSetString(extension, nullptr, previous));
+      } else {
+        // Не было назначено никому в этой ветви: стираем своё, и
+        // расширение снова достаётся записи для всей машины, если она
+        // есть.
+        ZOR_UNUSED_OK(
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, extension.c_str(), nullptr));
+      }
     }
+    ZOR_UNUSED_OK(RegDeleteKeyValueW(HKEY_CURRENT_USER, kBackup,
+                                     format->extension));
 
     ZOR_UNUSED_OK(RegDeleteKeyValueW(HKEY_CURRENT_USER,
                                      (extension + L"\\OpenWithProgids").c_str(),
@@ -264,15 +308,25 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
   // строкой, которой ничего нельзя назначить.
   if (RegKeyIsEmpty(HKEY_CURRENT_USER,
                     std::wstring(kCapabilities) + L"\\FileAssociations")) {
-    // RegDeleteTree с указанным именем раздела удаляет и сам раздел,
-    // а не только его содержимое.
-    ZOR_UNUSED_OK(RegDeleteTreeW(HKEY_CURRENT_USER, L"Software\\Zor"));
+    // Удаляются только сведения о связях. Раздел Software\\Zor целиком
+    // сносить нельзя: в нём лежит ещё и выбор оформления, а человек,
+    // отменивший связь расширений, о тёмной теме не просил.
+    ZOR_UNUSED_OK(RegDeleteTreeW(HKEY_CURRENT_USER, kCapabilities));
     ZOR_UNUSED_OK(RegDeleteKeyValueW(HKEY_CURRENT_USER, kRegistered, kAppName));
     ZOR_UNUSED_OK(RegDeleteTreeW(HKEY_CURRENT_USER, kApplication));
   }
+  RegDeleteEmptyKey(kBackup);
 
   NotifyShellOfRegistryChange();
   return Status::Ok();
+}
+
+void OpenDefaultAppsSettings() {
+  // Адрес раздела задан самой Windows; на системах до Windows 10 его
+  // нет, и ShellExecute просто ничего не откроет.
+  ZOR_UNUSED_OK(reinterpret_cast<INT_PTR>(ShellExecuteW(
+      nullptr, L"open", L"ms-settings:defaultapps", nullptr, nullptr,
+      SW_SHOWNORMAL)));
 }
 
 Result<AssociationState> QueryFormat(const FormatAssociation& format) {
@@ -285,6 +339,7 @@ Result<AssociationState> QueryFormat(const FormatAssociation& format) {
                            format.progid, nullptr);
 
   state.is_default = AssignedType(format) == format.progid;
+  state.user_choice = HasUserChoice(format);
   // У незанятого расширения система назовёт обработчиком себя же, окно
   // выбора программы; показывать это как «открывает» было бы ложью.
   state.opens_now =

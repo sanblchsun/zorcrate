@@ -143,6 +143,27 @@ if ((RegKeyExists $machineKey) -or (RegKeyExists $userKey)) {
   exit 1
 }
 
+# Чем открывались архивы до установки. Установщик связывает форматы, и
+# после удаления всё обязано вернуться к этому — иначе «отвязать»
+# означало бы просто «стереть», а файл остался бы ничьим.
+Add-Type -Namespace Zor -Name Assoc -MemberDefinition @"
+[DllImport("shlwapi.dll", CharSet=CharSet.Unicode)]
+public static extern int AssocQueryStringW(int flags, int str, string assoc,
+    string extra, System.Text.StringBuilder result, ref uint size);
+public static string Executable(string ext) {
+  System.Text.StringBuilder buffer = new System.Text.StringBuilder(512);
+  uint size = 512;
+  if (AssocQueryStringW(0, 2, ext, null, buffer, ref size) != 0) return "";
+  return buffer.ToString();
+}
+"@
+
+$watched = @(".zip", ".7z", ".tar")
+$openedBefore = @{}
+foreach ($ext in $watched) {
+  $openedBefore[$ext] = [Zor.Assoc]::Executable($ext)
+}
+
 $version = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion
 Write-Output "=== установщик Zor $version ==="
 Remove-Item -LiteralPath (Join-Path $env:TEMP "zor-setup.log") -Force `
@@ -191,6 +212,18 @@ try {
   Check "значки указывают на поставленную копию" `
         ($icon -eq ((Join-Path $userDir "zor-gui.exe") + ",-2")) $icon
 
+  # Ради этого установщик и спрашивает про связь форматов: после
+  # установки архивы открываются поставленной копией. Записей в реестре
+  # для этого мало — проверяется то, что ответит сама система.
+  $notOpened = ""
+  foreach ($ext in $watched) {
+    $exe = [Zor.Assoc]::Executable($ext)
+    if ($exe -ne (Join-Path $userDir "zor-gui.exe")) {
+      $notOpened += "$ext : «$exe» "
+    }
+  }
+  Check "после установки архивы открывает Zor" ($notOpened -eq "") $notOpened
+
   Check "ярлык в меню «Пуск» этого пользователя" `
         ((ShortcutTarget $userLink) -eq (Join-Path $userDir "zor-gui.exe")) `
         (ShortcutTarget $userLink)
@@ -215,6 +248,16 @@ try {
   Check "удаление: ярлык убран" (-not (Test-Path -LiteralPath $userLink))
   Check "удаление: связь расширений снята" `
         (-not (RegKeyExists "HKCU:\Software\Classes\Zor.zip"))
+
+  $notReturned = ""
+  foreach ($ext in $watched) {
+    $exe = [Zor.Assoc]::Executable($ext)
+    if ($exe -ne $openedBefore[$ext]) {
+      $notReturned += "$ext : «$exe», а было «$($openedBefore[$ext])» "
+    }
+  }
+  Check "удаление: архивы открывает то же, что и до установки" `
+        ($notReturned -eq "") $notReturned
 
   # ----------------------------------------------------------------------
   Write-Output "--- установка для всех пользователей ---"
@@ -292,6 +335,16 @@ try {
          -not (RegKeyExists $handlers[0]) -and
          -not (RegKeyExists $handlers[1]))
   Check "ярлык из общего меню убран" (-not (Test-Path -LiteralPath $allLink))
+  $notReturned = ""
+  foreach ($ext in $watched) {
+    $exe = [Zor.Assoc]::Executable($ext)
+    if ($exe -ne $openedBefore[$ext]) {
+      $notReturned += "$ext : «$exe», а было «$($openedBefore[$ext])» "
+    }
+  }
+  Check "после удаления архивы открывает то же, что и до установки" `
+        ($notReturned -eq "") $notReturned
+
   Check "связь расширений снята" `
         (-not (RegKeyExists "HKCU:\Software\Classes\Zor.zip"))
 } finally {

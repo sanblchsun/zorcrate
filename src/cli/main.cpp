@@ -852,9 +852,10 @@ int CommandAdd(const Options& options) {
 // Связь расширений с Zor
 // --------------------------------------------------------------------------
 //
-// Zor предлагает себя для архивов и даёт системе свой значок на каждый
-// формат, но обработчиком по умолчанию не становится: это выбор
-// пользователя, см. platform/win/assoc.h.
+// «zor assoc on» связывает форматы по-настоящему: расширение
+// назначается нашему типу файла, и Проводник начинает рисовать архивы
+// значками Zor и открывать их им. «zor assoc off» возвращает прежнее
+// назначение, см. platform/win/assoc.h.
 
 // Показывает состояние каждого формата. false — не удалось опросить.
 bool PrintAssocState(
@@ -884,6 +885,11 @@ bool PrintAssocState(
       opens = L"не открывается ничем";
     } else {
       opens = L"открывает " + state.value().opens_now;
+    }
+    // Выбор, сделанный в «Параметрах», объясняет, почему связывание
+    // ничего не изменило: без этой пометки остаётся гадать.
+    if (state.value().user_choice && !state.value().is_default) {
+      opens += L" (выбрано в «Параметрах»)";
     }
 
     out.Line(L"  " + Pad(format->extension, 8) + Pad(format->title, 14) +
@@ -924,19 +930,35 @@ int CommandAssoc(const std::vector<std::wstring>& words) {
     if (!PrintAssocState(chosen)) return 1;
     out.Line();
     out.Line(L"«предложен» — Zor есть в списке «Открыть с помощью».");
-    out.Line(L"Значок формата показывается только у того расширения,");
-    out.Line(L"которое открывает Zor: свободные он занимает сам, занятые");
-    out.Line(L"не отнимает — их назначают в «Параметрах» Windows.");
+    out.Line(L"«zor assoc on» назначает расширения Zor: значки и открытие");
+    out.Line(L"двойным щелчком. «zor assoc off» возвращает как было.");
+    out.Line(L"Выбор, сделанный в «Параметрах» Windows, старше: его");
+    out.Line(L"меняют только там же.");
     return 0;
   }
 
   const bool enable = action == L"on";
-  const zor::Status status = enable ? zor::win::RegisterFormats(chosen)
-                                    : zor::win::UnregisterFormats(chosen);
+  zor::win::RegisterReport registered;
+  const zor::Status status =
+      enable ? zor::win::RegisterFormats(chosen, &registered)
+             : zor::win::UnregisterFormats(chosen);
   if (!status.ok()) {
     zor::Console::Err().Line(L"ошибка: " +
                              zor::win::Utf8ToWide(status.message()));
     return 1;
+  }
+
+  if (!registered.kept_by_user.empty()) {
+    std::wstring listed;
+    for (const std::wstring& extension : registered.kept_by_user) {
+      if (!listed.empty()) listed += L" ";
+      listed += extension;
+    }
+    out.Line(L"Оставлено как есть: " + listed);
+    out.Line(L"Для этих расширений программа выбрана в «Параметрах»");
+    out.Line(L"Windows. Этот выбор старше любой записи в реестре, и");
+    out.Line(L"подделывать его Zor не станет: измените там же.");
+    out.Line();
   }
 
   std::wstring listed;

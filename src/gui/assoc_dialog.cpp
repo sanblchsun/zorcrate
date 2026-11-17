@@ -69,8 +69,10 @@ std::wstring Apply(HWND dialog) {
     }
   }
 
+  zor::win::RegisterReport registered;
   if (!wanted.empty()) {
-    const zor::Status status = zor::win::RegisterFormats(wanted);
+    const zor::Status status =
+        zor::win::RegisterFormats(wanted, &registered);
     if (!status.ok()) return zor::win::Utf8ToWide(status.message());
   }
   if (!unwanted.empty()) {
@@ -88,6 +90,27 @@ std::wstring Apply(HWND dialog) {
   if (menu != zor::shell::MenuRegistered()) {
     const std::wstring failure = ApplyMenu(dialog, menu);
     if (!failure.empty()) return failure;
+  }
+
+  // Расширения, для которых программа выбрана в «Параметрах» Windows.
+  // Промолчать здесь нельзя: отметка стоит, а файлы открываются
+  // по-прежнему — со стороны это выглядит как «не работает».
+  if (!registered.kept_by_user.empty()) {
+    std::wstring listed;
+    for (const std::wstring& extension : registered.kept_by_user) {
+      if (!listed.empty()) listed += L", ";
+      listed += extension;
+    }
+    const std::wstring text =
+        L"Эти форматы остались за прежней программой: " + listed +
+        L".\n\nДля них выбор сделан в «Параметрах» Windows, и он старше "
+        L"любой записи в реестре. Подделывать его Zor не станет — так "
+        L"поступают программы, которые потом не выгнать.\n\n"
+        L"Открыть «Параметры», чтобы изменить выбор?";
+    if (MessageBoxW(dialog, text.c_str(), L"Zor",
+                    MB_YESNO | MB_ICONINFORMATION) == IDYES) {
+      zor::win::OpenDefaultAppsSettings();
+    }
   }
   return std::wstring();
 }
@@ -154,9 +177,9 @@ bool ShowAssociationsDialog(HWND parent, HINSTANCE instance) {
   DialogBuilder builder(L"Связать форматы с Zor", 252, 170);
 
   builder.AddStatic(
-      L"Отмеченные форматы получат значки Zor, а сам он появится в списке "
-      L"«Открыть с помощью». Открывать такие файлы сам Zor начнёт только "
-      L"после того, как вы выберете его в «Параметрах» Windows.",
+      L"Отмеченные форматы будут открываться в Zor и получат его значки. "
+      L"Снятая отметка возвращает формат прежней программе — ровно той, "
+      L"что открывала его до Zor.",
       -1, 12, 8, 228, 36);
 
   const auto& formats = zor::win::KnownFormats();

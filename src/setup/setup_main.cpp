@@ -473,7 +473,7 @@ int ShowWindowFlow(HINSTANCE instance, Arguments* arguments) {
   builder.AddEdit(IDC_DIRECTORY, 46, 88, 162, 12);
   builder.AddButton(L"Обзор…", IDC_BROWSE, 214, 88, 58, 12);
 
-  builder.AddCheckBox(L"Связать архивы с Zor: значки и «Открыть с помощью»",
+  builder.AddCheckBox(L"Связать архивы с Zor: значки и открытие щелчком",
                       IDC_ASSOCIATE, 12, 108, 260, 10);
   builder.AddCheckBox(L"Команды Zor в контекстном меню Проводника",
                       IDC_SHELL_MENU, 12, 122, 260, 10);

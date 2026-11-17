@@ -96,6 +96,13 @@ public class ZorWin {
   public static extern bool GetMenuBarInfo(IntPtr h, int object_id, int item,
                                            ref MENUBARINFO info);
 
+  // Окно рисует себя в наш рисунок само. Нужно там, где одной точки
+  // мало: подпись на панели — это десяток точек среди фона, и попасть
+  // в неё наугад нельзя. Снимка экрана при этом не делается, в рисунок
+  // попадает только само окно.
+  [DllImport("user32.dll")]
+  public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+
   [StructLayout(LayoutKind.Sequential)]
   public struct RECT { public int left, top, right, bottom; }
 
@@ -551,6 +558,161 @@ function BitmapsEqual($a, $b) {
   return $true
 }
 
+# --------------------------------------------------------------------------
+# Читаемость подписей
+# --------------------------------------------------------------------------
+#
+# Самая дорогая ошибка оформления — не кривой отступ, а подпись цветом
+# фона: пункт на месте, щелчок работает, а прочесть нечего. Так и вышло
+# с панелью инструментов: она при включённом оформлении рисует подписи
+# не заданным цветом, а своим, и в тёмной теме они оказались чёрными на
+# тёмном. Одной точкой это не поймать — подпись тонкая, — поэтому окно
+# снимается целиком и в полосе считаются самая тёмная и самая светлая
+# точки. Нет светлых при тёмном фоне — значит, подписи не видно.
+
+# Снимок окна в рисунок. Рабочий стол в него не попадает.
+function WindowBitmap($window) {
+  $rect = New-Object ZorWin+RECT
+  if (-not [ZorWin]::GetWindowRect($window, [ref]$rect)) { return $null }
+  $width = $rect.right - $rect.left
+  $height = $rect.bottom - $rect.top
+  if ($width -le 0 -or $height -le 0) { return $null }
+  $bitmap = New-Object System.Drawing.Bitmap($width, $height)
+  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+  $dc = $graphics.GetHdc()
+  # 2 — рисовать вместе с содержимым, нарисованным через двойную
+  # буферизацию; без этого список выходит пустым.
+  $drawn = [ZorWin]::PrintWindow($window, $dc, 2)
+  $graphics.ReleaseHdc($dc)
+  $graphics.Dispose()
+  if (-not $drawn) { $bitmap.Dispose(); return $null }
+  return $bitmap
+}
+
+# Сколько строк полосы содержат светлые точки. Для подписи это
+# показатель куда надёжнее самой светлой точки: светлой может оказаться
+# и черта-разделитель, и рамка окна, а строк у них одна-две. У
+# читаемого текста их столько, какова высота букв, помноженная на число
+# строк текста.
+function BrightRows($bitmap, $left, $top, $right, $bottom) {
+  $rows = 0
+  if ($right -gt $bitmap.Width) { $right = $bitmap.Width }
+  if ($bottom -gt $bitmap.Height) { $bottom = $bitmap.Height }
+  for ($y = $top; $y -lt $bottom; $y++) {
+    for ($x = $left; $x -lt $right; $x++) {
+      $c = $bitmap.GetPixel($x, $y)
+      if ((($c.R + $c.G + $c.B) / 3) -ge 190) { $rows++; break }
+    }
+  }
+  return $rows
+}
+
+# Самая тёмная и самая светлая точки полосы рисунка.
+function BandRange($bitmap, $left, $top, $right, $bottom) {
+  $low = 256
+  $high = -1
+  if ($right -gt $bitmap.Width) { $right = $bitmap.Width }
+  if ($bottom -gt $bitmap.Height) { $bottom = $bitmap.Height }
+  for ($y = $top; $y -lt $bottom; $y++) {
+    for ($x = $left; $x -lt $right; $x++) {
+      $c = $bitmap.GetPixel($x, $y)
+      $value = [int](($c.R + $c.G + $c.B) / 3)
+      if ($value -lt $low) { $low = $value }
+      if ($value -gt $high) { $high = $value }
+    }
+  }
+  return @($low, $high)
+}
+
+# Подписи на панели инструментов и в выпадающем меню при тёмной теме.
+function CheckReadable {
+  Note "=== читаемость подписей в тёмной теме ==="
+
+  $before = $null
+  try {
+    $before = (Get-ItemProperty -LiteralPath "HKCU:\Software\Zor" `
+               -Name Theme -ErrorAction Stop).Theme
+  } catch { }
+  New-Item -Path "HKCU:\Software\Zor" -Force | Out-Null
+  Set-ItemProperty -LiteralPath "HKCU:\Software\Zor" -Name Theme -Value "dark"
+
+  $process = Start-Process -FilePath $gui -PassThru
+  try {
+    $window = WaitFor { FindByClassOf "ZorMainWindow" $process } 10
+    if ($window -eq [IntPtr]::Zero) {
+      Check "окно для проверки подписей открылось" $false ""
+      return
+    }
+    [void][ZorWin]::SetForegroundWindow($window)
+    Start-Sleep -Milliseconds 800
+
+    $bitmap = WindowBitmap $window
+    if ($bitmap -eq $null) {
+      Check "окно нарисовало себя" $false ""
+      return
+    }
+    try {
+      # Полоса панели инструментов: от низа полосы меню и 26 точек вниз.
+      $info = New-Object ZorWin+MENUBARINFO
+      $info.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($info)
+      $top = 56
+      $rect = New-Object ZorWin+RECT
+      if ([ZorWin]::GetMenuBarInfo($window, -3, 0, [ref]$info) -and
+          [ZorWin]::GetWindowRect($window, [ref]$rect)) {
+        $top = $info.rcBar.bottom - $rect.top + 2
+      }
+      $range = BandRange $bitmap 4 $top 240 ($top + 26)
+      Check "подписи на панели инструментов светлее фона" `
+            ($range[0] -le 60 -and $range[1] -ge 190) `
+            ("самая тёмная " + $range[0] + ", самая светлая " + $range[1])
+    } finally {
+      $bitmap.Dispose()
+    }
+
+    # Выпадающее меню — отдельное окно, в снимок главного оно не
+    # попадает. Открывается сообщением, как от Alt+Ф.
+    [void][ZorWin]::PostMessageW($window, 0x0112, [IntPtr]0xF100,
+                                 [IntPtr]0x0444)
+    $popup = WaitFor { FindByClass "#32768" } 5
+    if ($popup -eq [IntPtr]::Zero) {
+      Check "выпадающее меню открылось" $false ""
+    } else {
+      Start-Sleep -Milliseconds 400
+      $menu = WindowBitmap $popup
+      if ($menu -eq $null) {
+        Check "меню нарисовало себя" $false ""
+      } else {
+        try {
+          # Полоса берётся правее места под отметку и ниже первого
+          # пункта. Место под отметку система рисует своим цветом, то
+          # есть белым, а первый пункт при открытии с клавиатуры
+          # выделен — у выделенного подпись белая в любом случае. Ни то,
+          # ни другое о читаемости остальных пунктов не говорит.
+          $rows = BrightRows $menu 40 ([int]($menu.Height / 3)) `
+                             ($menu.Width - 20) ($menu.Height - 4)
+          Check "подписи в меню светлее фона" ($rows -ge 10) `
+                ("строк со светлыми точками: " + $rows)
+        } finally {
+          $menu.Dispose()
+        }
+      }
+      [void][ZorWin]::PostMessageW($popup, 0x0100, [IntPtr]27, [IntPtr]0)
+      Start-Sleep -Milliseconds 300
+    }
+  } finally {
+    if (-not $process.HasExited) {
+      Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+    if ($before) {
+      Set-ItemProperty -LiteralPath "HKCU:\Software\Zor" -Name Theme `
+                       -Value $before
+    } else {
+      Remove-ItemProperty -LiteralPath "HKCU:\Software\Zor" -Name Theme `
+                          -Force -ErrorAction SilentlyContinue
+    }
+  }
+}
+
 function CheckAppearance {
   Note "=== внешний вид и масштаб ==="
 
@@ -892,6 +1054,7 @@ function CheckCreateTar {
 Run "внешний вид" { CheckAppearance }
 Run "создание tar" { CheckCreateTar }
 Run "оформление" { CheckTheme }
+Run "читаемость подписей" { CheckReadable }
 Run "окно установщика" { CheckSetupWindow }
 
 Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
