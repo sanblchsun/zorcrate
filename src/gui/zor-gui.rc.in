@@ -20,7 +20,8 @@ IDI_ZOR ICON "@ZOR_ICON_DIR@/zor.ico"
 // ссылается реестр, когда Zor связан с расширением, и рисует ими файлы
 // архивов Проводник. Лежат они внутри zor-gui.exe, а не отдельными
 // файлами, чтобы связь не рвалась от переноса программы в другой
-// каталог: достаточно связать заново, а не чинить семь путей.
+// каталог: достаточно связать заново, а не чинить путь к каждому
+// значку.
 IDI_FORMAT_ZIP ICON "@ZOR_ICON_DIR@/zip.ico"
 IDI_FORMAT_7Z  ICON "@ZOR_ICON_DIR@/7z.ico"
 IDI_FORMAT_RAR ICON "@ZOR_ICON_DIR@/rar.ico"
@@ -29,6 +30,7 @@ IDI_FORMAT_ISO ICON "@ZOR_ICON_DIR@/iso.ico"
 IDI_FORMAT_CAB ICON "@ZOR_ICON_DIR@/cab.ico"
 IDI_FORMAT_GZ  ICON "@ZOR_ICON_DIR@/gz.ico"
 IDI_FORMAT_BZ2 ICON "@ZOR_ICON_DIR@/bz2.ico"
+IDI_FORMAT_TGZ ICON "@ZOR_ICON_DIR@/tgz.ico"
 
 // Номер 1 обязателен: именно его система ищет в исполняемом файле.
 1 24 "@ZOR_MANIFEST@"

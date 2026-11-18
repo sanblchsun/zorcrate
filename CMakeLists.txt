@@ -272,7 +272,7 @@ if(WIN32)
   # Рисует их scripts/make-icons.py, см. README.
   set(ZOR_ICON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src/gui/icons")
   set(ZOR_ICON_FILES)
-  foreach(name IN ITEMS zor zip 7z rar tar iso cab gz bz2)
+  foreach(name IN ITEMS zor zip 7z rar tar iso cab gz tgz bz2)
     list(APPEND ZOR_ICON_FILES "${ZOR_ICON_DIR}/${name}.ico")
   endforeach()
 

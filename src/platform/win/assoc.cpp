@@ -122,7 +122,7 @@ const std::vector<FormatAssociation>& KnownFormats() {
       {L".iso", L"Zor.iso", L"Образ ISO", IDI_FORMAT_ISO},
       {L".cab", L"Zor.cab", L"Архив CAB", IDI_FORMAT_CAB},
       {L".gz", L"Zor.gz", L"Сжатый файл GZ", IDI_FORMAT_GZ},
-      {L".tgz", L"Zor.tgz", L"Архив tar.gz", IDI_FORMAT_GZ},
+      {L".tgz", L"Zor.tgz", L"Архив tar.gz", IDI_FORMAT_TGZ},
       {L".bz2", L"Zor.bz2", L"Сжатый файл BZ2", IDI_FORMAT_BZ2},
   };
   return formats;
