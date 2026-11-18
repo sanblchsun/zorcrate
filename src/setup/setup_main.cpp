@@ -246,7 +246,8 @@ zor::Status Perform(const Arguments& arguments, HWND parent) {
   // Поэтому записи уже связанных форматов переписываются всегда.
   // Ничего нового при этом не связывается, см. assoc.h.
   std::vector<std::wstring> refreshed;
-  const zor::Status status = zor::win::RefreshFormats(gui, &refreshed);
+  const zor::Status status = zor::win::RefreshFormats(
+      gui, zor::win::RefreshScope::kRepoint, &refreshed);
   if (!status.ok()) return status;
   if (!refreshed.empty()) {
     std::wstring listed;

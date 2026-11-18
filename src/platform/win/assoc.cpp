@@ -104,6 +104,20 @@ std::wstring OwnAssignedType(const FormatAssociation& format) {
   return type;
 }
 
+// Ведёт ли записанная команда открытия на этот самый файл.
+//
+// Сравнивается только путь в кавычках, а не вся строка: остальное в
+// команде может меняться от выпуска к выпуску, и тогда своя же запись
+// выглядела бы чужой.
+bool CommandPointsAt(const std::wstring& command, const std::wstring& path) {
+  if (command.size() < 2 || command[0] != L'"') return false;
+  const size_t end = command.find(L'"', 1);
+  if (end == std::wstring::npos) return false;
+  const std::wstring quoted = command.substr(1, end - 1);
+  return CompareStringOrdinal(quoted.c_str(), -1, path.c_str(), -1, TRUE) ==
+         CSTR_EQUAL;
+}
+
 // Записи о самой программе: раздел в «Параметрах» Windows и строка в
 // списке «Открыть с помощью». От формата они не зависят, зато зависят
 // от пути, поэтому переписываются целиком при каждом обращении —
@@ -269,29 +283,47 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
   return Status::Ok();
 }
 
-Status RefreshFormats(const std::wstring& path,
+Status RefreshFormats(const std::wstring& path, RefreshScope scope,
                       std::vector<std::wstring>* refreshed) {
   if (refreshed != nullptr) refreshed->clear();
   if (!PathExists(path)) {
     return Fail(Error::kIoOpen, "нет " + WideToUtf8(path) +
                                     ": архивы открывает и значки хранит он");
   }
+  const std::wstring command = OpenCommand(path);
 
   // Берутся те форматы, для которых наш тип файла уже заведён, — то
   // есть ровно те, что человек когда-то связал сам. Ничего нового тут
   // не появляется: формат, которого в списке нет, так и останется
   // несвязанным.
-  std::vector<const FormatAssociation*> known;
+  std::vector<const FormatAssociation*> stale;
   for (const FormatAssociation& format : KnownFormats()) {
-    if (RegKeyExists(std::wstring(kClasses) + format.progid +
-                     L"\\shell\\open\\command")) {
-      known.push_back(&format);
+    const std::wstring progid = std::wstring(kClasses) + format.progid;
+    std::wstring recorded;
+    if (!RegGetString(HKEY_CURRENT_USER, progid + L"\\shell\\open\\command",
+                      nullptr, &recorded)) {
+      continue;   // формат не связан — не наше дело
     }
+    if (scope == RefreshScope::kThisCopyOnly &&
+        !CommandPointsAt(recorded, path)) {
+      continue;   // запись ведёт на другую копию программы
+    }
+
+    std::wstring icon;
+    std::wstring title;
+    ZOR_UNUSED_OK(RegGetString(HKEY_CURRENT_USER, progid + L"\\DefaultIcon",
+                               nullptr, &icon));
+    ZOR_UNUSED_OK(RegGetString(HKEY_CURRENT_USER, progid, nullptr, &title));
+    if (recorded == command && icon == IconReference(path, format.icon) &&
+        title == format.title) {
+      continue;   // и так верно
+    }
+    stale.push_back(&format);
   }
-  if (known.empty()) return Status::Ok();
+  if (stale.empty()) return Status::Ok();
 
   ZOR_RETURN_IF_ERROR(WriteApplicationRecords(path));
-  for (const FormatAssociation* format : known) {
+  for (const FormatAssociation* format : stale) {
     ZOR_RETURN_IF_ERROR(WriteFormatRecords(path, *format));
     if (refreshed != nullptr) refreshed->push_back(format->extension);
   }

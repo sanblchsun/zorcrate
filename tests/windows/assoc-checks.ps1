@@ -392,6 +392,33 @@ try {
   }
   Check "Проводник рисует наш значок" $drawn $differs
 
+  # Запуск самой программы поправляет её же устаревшие записи: номера
+  # значков принадлежат выпуску, а реестр при обновлении никто не
+  # переписывает. Проверяется и обратное — запись, ведущая на другую
+  # копию программы, не трогается: иначе переносная копия с флешки
+  # перетянула бы связь на себя, а потом флешку вынут.
+  $zipIcon = "HKCU:\Software\Classes\Zor.zip\DefaultIcon"
+  $sevenIcon = "HKCU:\Software\Classes\Zor.7z\DefaultIcon"
+  $sevenCommand = "HKCU:\Software\Classes\Zor.7z\shell\open\command"
+  $alien = "C:\нет такого каталога\zor-gui.exe"
+  Set-ItemProperty -LiteralPath $zipIcon -Name "(default)" -Value "$gui,-99"
+  Set-ItemProperty -LiteralPath $sevenCommand -Name "(default)" `
+                   -Value "`"$alien`" `"%1`""
+  Set-ItemProperty -LiteralPath $sevenIcon -Name "(default)" -Value "$alien,-99"
+
+  $process = Start-Process -FilePath $gui -PassThru
+  Start-Sleep -Seconds 3
+  Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+  [void]$process.WaitForExit(5000)
+
+  Check "запуск программы поправил устаревшую запись" `
+        ((RegDefault $zipIcon) -eq "$gui,-2") (RegDefault $zipIcon)
+  Check "запись о другой копии программы не тронута" `
+        ((RegDefault $sevenIcon) -eq "$alien,-99") (RegDefault $sevenIcon)
+
+  # Дальше проверяется отмена связи, и .7z должен быть как все.
+  & $zor assoc on .7z 2>&1 | Out-Null
+
   # Выбор, сделанный в «Параметрах», Zor обязан оставить в покое.
   # Настоящий такой выбор подделать нельзя — он подписан, — но проверке
   # хватает самой записи: распознаёт её Zor по имени ProgId, и именно

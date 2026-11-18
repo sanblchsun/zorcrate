@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "platform/win/assoc.h"
 #include "window.h"
 
 namespace {
@@ -119,9 +120,32 @@ zor::gui::StartupRequest ParseCommandLine() {
   return request;
 }
 
+// Поправляет записи о связанных форматах, если они устарели.
+//
+// Связь хранится в реестре ссылкой на путь к этой программе и на номера
+// значков внутри неё. Номера принадлежат выпуску: у .tgz, например, был
+// общий значок с .gz, а стал свой. Обновление программы реестр не
+// трогает, и у того, кто связал форматы раньше, остался бы значок от
+// прежнего выпуска. Установщик это чинит, но только тому, от чьего
+// имени шла установка, — остальным на той же машине чинить некому.
+//
+// Отсюда и здесь. Правятся только записи, которые уже ведут на эту
+// самую копию программы, и только те из них, которые разошлись с
+// нынешним выпуском: обычный запуск не пишет в реестр ничего. Связать
+// что-нибудь новое это не может по устройству, см. assoc.h — в том
+// числе и поэтому делается молча и без вопросов.
+void RefreshOwnAssociations() {
+  auto gui = zor::win::GuiExecutablePath();
+  if (!gui.ok()) return;
+  ZOR_UNUSED_OK(zor::win::RefreshFormats(
+      gui.value(), zor::win::RefreshScope::kThisCopyOnly));
+}
+
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
+  RefreshOwnAssociations();
+
   zor::gui::MainWindow window;
   if (!window.Create(instance, show_command, ParseCommandLine())) {
     MessageBoxW(nullptr, L"Не удалось создать окно программы.", L"Zor",
