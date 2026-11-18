@@ -240,6 +240,45 @@ try {
   Check "установка для себя с командами меню отвергнута" ($code -eq 1) `
         ("код выхода " + $code)
 
+  # ----------------------------------------------------------------------
+  # Установка поверх уже связанных форматов. Связь хранится в реестре
+  # ссылкой на путь и на номер значка внутри zor-gui.exe, а установка
+  # реестра не трогает — значит, у того, кто связал форматы прежним
+  # выпуском, записи так и остались бы от него. Поэтому установщик
+  # переписывает записи связанных форматов всегда, даже когда отметка
+  # связи снята, и не связывает при этом ничего нового.
+  #
+  # Проверяется обоими концами сразу: .zip связан, и его записи портятся
+  # нарочно — их обязаны поправить; .7z развязан, и его обязаны не
+  # трогать вовсе.
+  & (Join-Path $userDir "zor.exe") assoc off .7z 2>&1 | Out-Null
+  $zipIcon = "HKCU:\Software\Classes\Zor.zip\DefaultIcon"
+  $zipCommand = "HKCU:\Software\Classes\Zor.zip\shell\open\command"
+  Set-ItemProperty -LiteralPath $zipIcon -Name "(default)" `
+                   -Value "C:\нет такого каталога\zor-gui.exe,-99"
+  Set-ItemProperty -LiteralPath $zipCommand -Name "(default)" `
+                   -Value "`"C:\нет такого каталога\zor-gui.exe`" `"%1`""
+
+  $code = Run $setup @("/silent", "/user", "/no-menu", "/no-assoc")
+  Check "установка поверх прежней прошла" ($code -eq 0) ("код выхода " + $code)
+
+  $icon = RegDefault $zipIcon
+  $command = RegDefault $zipCommand
+  Check "обновление поправило записи связанного формата" `
+        ($icon -eq ((Join-Path $userDir "zor-gui.exe") + ",-2") -and
+         $command -eq ("`"" + (Join-Path $userDir "zor-gui.exe") + "`" `"%1`"")) `
+        ("значок: " + $icon + ", команда: " + $command)
+
+  Check "и не связало того, что связано не было" `
+        (-not (RegKeyExists "HKCU:\Software\Classes\Zor.7z") -and
+         (RegDefault "HKCU:\Software\Classes\.7z") -ne "Zor.7z" -and
+         [Zor.Assoc]::Executable(".7z") -ne (Join-Path $userDir "zor-gui.exe")) `
+        ("чем открывается .7z: «" + [Zor.Assoc]::Executable(".7z") + "»")
+
+  # Дальше проверяется удаление, и связь должна быть полной: .7z
+  # возвращается на место.
+  & (Join-Path $userDir "zor.exe") assoc on .7z 2>&1 | Out-Null
+
   $code = Run (Join-Path $userDir "zor-uninstall.exe") @("/silent")
   $gone = WaitUntilGone $userDir
   Check "удаление: каталог снесён" ($code -eq 0 -and $gone) `

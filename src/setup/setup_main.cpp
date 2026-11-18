@@ -199,6 +199,9 @@ zor::Status Validate(const InstallOptions& options) {
   return zor::Status::Ok();
 }
 
+// Строка в журнал установки; сам журнал — ниже, у молчаливой установки.
+void WriteLog(const std::wstring& message);
+
 // Весь порядок установки целиком.
 zor::Status Perform(const Arguments& arguments, HWND parent) {
   const InstallOptions& options = arguments.options;
@@ -222,14 +225,36 @@ zor::Status Perform(const Arguments& arguments, HWND parent) {
     ZOR_RETURN_IF_ERROR(InstallFiles(options));
   }
 
+  const std::wstring gui = zor::win::JoinPath(options.directory, L"zor-gui.exe");
   if (options.associate) {
     std::vector<const zor::win::FormatAssociation*> formats;
     for (const zor::win::FormatAssociation& format :
          zor::win::KnownFormats()) {
       formats.push_back(&format);
     }
-    ZOR_RETURN_IF_ERROR(zor::win::RegisterFormats(
-        formats, zor::win::JoinPath(options.directory, L"zor-gui.exe")));
+    ZOR_RETURN_IF_ERROR(zor::win::RegisterFormats(formats, gui));
+    return zor::Status::Ok();
+  }
+
+  // Отметка снята — значит, новых связей не просили. Но те, что уже
+  // есть, принадлежат прежней копии программы: в реестре записан её
+  // путь и номера значков, какими они были в том выпуске. Обновление
+  // реестр не трогает, и после него у человека остаётся связь, которая
+  // ведёт на старые сведения, — а при переустановке в другой каталог
+  // просто перестаёт работать.
+  //
+  // Поэтому записи уже связанных форматов переписываются всегда.
+  // Ничего нового при этом не связывается, см. assoc.h.
+  std::vector<std::wstring> refreshed;
+  const zor::Status status = zor::win::RefreshFormats(gui, &refreshed);
+  if (!status.ok()) return status;
+  if (!refreshed.empty()) {
+    std::wstring listed;
+    for (const std::wstring& extension : refreshed) {
+      if (!listed.empty()) listed += L' ';
+      listed += extension;
+    }
+    WriteLog(L"обновлены записи связанных расширений: " + listed);
   }
   return zor::Status::Ok();
 }

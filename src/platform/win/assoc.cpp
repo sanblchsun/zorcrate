@@ -104,6 +104,60 @@ std::wstring OwnAssignedType(const FormatAssociation& format) {
   return type;
 }
 
+// Записи о самой программе: раздел в «Параметрах» Windows и строка в
+// списке «Открыть с помощью». От формата они не зависят, зато зависят
+// от пути, поэтому переписываются целиком при каждом обращении —
+// программу могли перенести или переустановить в другой каталог.
+Status WriteApplicationRecords(const std::wstring& path) {
+  ZOR_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationName", kAppName));
+  ZOR_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationDescription",
+                               L"Простой бесплатный архиватор"));
+  ZOR_RETURN_IF_ERROR(
+      RegSetString(kCapabilities, L"ApplicationIcon", IconReference(path, IDI_ZOR)));
+  ZOR_RETURN_IF_ERROR(RegSetString(kRegistered, kAppName, kCapabilities));
+
+  ZOR_RETURN_IF_ERROR(RegSetString(kApplication, L"FriendlyAppName", kAppName));
+  ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) + L"\\DefaultIcon",
+                               nullptr, IconReference(path, IDI_ZOR)));
+  ZOR_RETURN_IF_ERROR(RegSetString(
+      std::wstring(kApplication) + L"\\shell\\open\\command", nullptr,
+      OpenCommand(path)));
+  return Status::Ok();
+}
+
+// Записи об одном формате: наш тип файла с названием, значком и
+// командой открытия, плюс строка в списке «Открыть с помощью».
+//
+// Назначения расширения здесь нет и быть не должно. Эти записи сами по
+// себе ничего не отнимают: они описывают, чем Zor может открыть файл, а
+// не чем тот открывается. Поэтому их и можно переписывать при обновлении
+// программы, не спрашивая ни о чём заново.
+Status WriteFormatRecords(const std::wstring& path,
+                          const FormatAssociation& format) {
+  const std::wstring progid = std::wstring(kClasses) + format.progid;
+  ZOR_RETURN_IF_ERROR(RegSetString(progid, nullptr, format.title));
+  ZOR_RETURN_IF_ERROR(RegSetString(progid, L"FriendlyTypeName", format.title));
+  ZOR_RETURN_IF_ERROR(RegSetString(progid + L"\\DefaultIcon", nullptr,
+                               IconReference(path, format.icon)));
+  ZOR_RETURN_IF_ERROR(RegSetString(progid + L"\\shell\\open\\command", nullptr,
+                               OpenCommand(path)));
+
+  // Zor в списке «Открыть с помощью» для этого расширения. Нужно и
+  // тогда, когда расширение достанется нам целиком: из этого списка
+  // человек выбирает, чем открыть файл в обход назначенного типа.
+  ZOR_RETURN_IF_ERROR(
+      RegSetString(std::wstring(kClasses) + format.extension +
+                   L"\\OpenWithProgids",
+               format.progid, L""));
+  ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) +
+                                   L"\\SupportedTypes",
+                               format.extension, L""));
+  ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kCapabilities) +
+                                   L"\\FileAssociations",
+                               format.extension, format.progid));
+  return Status::Ok();
+}
+
 }  // namespace
 
 const std::vector<FormatAssociation>& KnownFormats() {
@@ -175,47 +229,10 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
     return Fail(Error::kIoOpen, "нет " + WideToUtf8(path) +
                                     ": архивы открывает и значки хранит он");
   }
-  const std::wstring command = OpenCommand(path);
-
-  // Сведения о программе целиком. По ним Zor появляется в «Параметрах»,
-  // в списке приложений по умолчанию: без этого раздела пользователь не
-  // может назначить его обработчиком, даже если захочет.
-  ZOR_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationName", kAppName));
-  ZOR_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationDescription",
-                               L"Простой бесплатный архиватор"));
-  ZOR_RETURN_IF_ERROR(
-      RegSetString(kCapabilities, L"ApplicationIcon", IconReference(path, IDI_ZOR)));
-  ZOR_RETURN_IF_ERROR(RegSetString(kRegistered, kAppName, kCapabilities));
-
-  // Сама программа в списке «Открыть с помощью».
-  ZOR_RETURN_IF_ERROR(RegSetString(kApplication, L"FriendlyAppName", kAppName));
-  ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) + L"\\DefaultIcon",
-                               nullptr, IconReference(path, IDI_ZOR)));
-  ZOR_RETURN_IF_ERROR(RegSetString(
-      std::wstring(kApplication) + L"\\shell\\open\\command", nullptr, command));
+  ZOR_RETURN_IF_ERROR(WriteApplicationRecords(path));
 
   for (const FormatAssociation* format : formats) {
-    const std::wstring progid = std::wstring(kClasses) + format->progid;
-    ZOR_RETURN_IF_ERROR(RegSetString(progid, nullptr, format->title));
-    ZOR_RETURN_IF_ERROR(RegSetString(progid, L"FriendlyTypeName", format->title));
-    ZOR_RETURN_IF_ERROR(RegSetString(progid + L"\\DefaultIcon", nullptr,
-                                 IconReference(path, format->icon)));
-    ZOR_RETURN_IF_ERROR(
-        RegSetString(progid + L"\\shell\\open\\command", nullptr, command));
-
-    // Zor в списке «Открыть с помощью» для этого расширения. Нужно и
-    // тогда, когда расширение достанется нам целиком: из этого списка
-    // человек выбирает, чем открыть файл в обход назначенного типа.
-    ZOR_RETURN_IF_ERROR(
-        RegSetString(std::wstring(kClasses) + format->extension +
-                     L"\\OpenWithProgids",
-                 format->progid, L""));
-    ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) +
-                                     L"\\SupportedTypes",
-                                 format->extension, L""));
-    ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kCapabilities) +
-                                     L"\\FileAssociations",
-                                 format->extension, format->progid));
+    ZOR_RETURN_IF_ERROR(WriteFormatRecords(path, *format));
 
     // Собственно связь: расширение назначается нашему типу файла.
     //
@@ -246,6 +263,37 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
           std::wstring(kClasses) + format->extension, nullptr,
           format->progid));
     }
+  }
+
+  NotifyShellOfRegistryChange();
+  return Status::Ok();
+}
+
+Status RefreshFormats(const std::wstring& path,
+                      std::vector<std::wstring>* refreshed) {
+  if (refreshed != nullptr) refreshed->clear();
+  if (!PathExists(path)) {
+    return Fail(Error::kIoOpen, "нет " + WideToUtf8(path) +
+                                    ": архивы открывает и значки хранит он");
+  }
+
+  // Берутся те форматы, для которых наш тип файла уже заведён, — то
+  // есть ровно те, что человек когда-то связал сам. Ничего нового тут
+  // не появляется: формат, которого в списке нет, так и останется
+  // несвязанным.
+  std::vector<const FormatAssociation*> known;
+  for (const FormatAssociation& format : KnownFormats()) {
+    if (RegKeyExists(std::wstring(kClasses) + format.progid +
+                     L"\\shell\\open\\command")) {
+      known.push_back(&format);
+    }
+  }
+  if (known.empty()) return Status::Ok();
+
+  ZOR_RETURN_IF_ERROR(WriteApplicationRecords(path));
+  for (const FormatAssociation* format : known) {
+    ZOR_RETURN_IF_ERROR(WriteFormatRecords(path, *format));
+    if (refreshed != nullptr) refreshed->push_back(format->extension);
   }
 
   NotifyShellOfRegistryChange();
