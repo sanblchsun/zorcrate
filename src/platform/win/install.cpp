@@ -64,6 +64,90 @@ bool SafeRelative(const std::wstring& path) {
   return true;
 }
 
+// Каталог временных файлов. С завершающей обратной косой — такой его
+// отдаёт система, и JoinPath второй не добавит.
+Result<std::wstring> TempDirectory() {
+  std::wstring temp(MAX_PATH + 1, L'\0');
+  const DWORD written = GetTempPathW(static_cast<DWORD>(temp.size()),
+                                     temp.data());
+  if (written == 0 || written > temp.size()) {
+    return Fail(Error::kInternal, "не найден каталог временных файлов");
+  }
+  temp.resize(written);
+  return temp;
+}
+
+// Что было поставлено: список рядом с программой, а если он потерян —
+// основные файлы.
+std::vector<std::wstring> InstalledNames(const std::wstring& directory) {
+  auto listed = ReadInstalledList(directory);
+  if (listed.ok()) return listed.value();
+
+  std::vector<std::wstring> files;
+  for (const wchar_t* name : kCoreFiles) files.push_back(name);
+  return files;
+}
+
+// Занят ли файл так, что записать в него нельзя.
+//
+// Занятость — это именно отказ по совместному доступу: загруженный в
+// чужой процесс образ система даёт читать, но не писать. Отказ по
+// правам означает совсем другое, и уносить такой файл некуда и незачем.
+bool FileIsBusy(const std::wstring& path) {
+  HANDLE handle = CreateFileW(
+      ToExtendedPath(path).c_str(), GENERIC_WRITE,
+      FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+      OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+  if (handle != INVALID_HANDLE_VALUE) {
+    CloseHandle(handle);
+    return false;
+  }
+  const DWORD error = GetLastError();
+  return error == ERROR_SHARING_VIOLATION || error == ERROR_USER_MAPPED_FILE;
+}
+
+// Убирает занятый файл с дороги, см. BusyFile в install.h.
+//
+// Имя остаётся узнаваемым: человек, заглянувший в каталог временных
+// файлов, должен понять, откуда там взялась библиотека и что её можно
+// стереть руками.
+Result<BusyFile> TakeAwayBusyFile(const std::wstring& path) {
+  auto temp = TempDirectory();
+  if (!temp.ok()) return temp.status();
+
+  const std::wstring name = L"zor-old-" + FileName(path);
+  for (int attempt = 1; attempt <= 100; ++attempt) {
+    std::wstring target = JoinPath(temp.value(), name);
+    if (attempt > 1) target += L"." + std::to_wstring(attempt);
+
+    // На этом имени мог остаться файл от прошлого обновления. Если его
+    // уже отпустили, он уйдёт совсем; если нет — займём соседнее имя.
+    if (PathExists(target) &&
+        !DeleteFileW(ToExtendedPath(target).c_str())) {
+      continue;
+    }
+    // Непременно без MOVEFILE_COPY_ALLOWED: на другой том система
+    // копирует и удаляет исходный, а удалить занятый файл нельзя —
+    // вместо переноса получилась бы вторая копия.
+    if (!MoveFileExW(ToExtendedPath(path).c_str(),
+                     ToExtendedPath(target).c_str(), 0)) {
+      if (GetLastError() == ERROR_ALREADY_EXISTS) continue;
+      break;
+    }
+
+    BusyFile busy;
+    busy.path = path;
+    busy.moved_to = target;
+    // Пока файл переносили, державший его процесс мог его отпустить:
+    // тогда дело закончено здесь же и рассказывать не о чем.
+    busy.gone = DeleteFileW(ToExtendedPath(target).c_str()) != 0;
+    busy.at_reboot = busy.gone ? false : DeleteOnReboot(target);
+    return busy;
+  }
+  return Fail(Error::kIoWrite,
+              "занятый файл не убран с дороги: " + WideToUtf8(path));
+}
+
 // Оболочка COM на время одной операции.
 //
 // Создавать ярлык больше нечем: формат .lnk нигде не описан, и записывает
@@ -330,6 +414,34 @@ Status RemoveStartMenuShortcut(InstallScope scope) {
 }
 
 // --------------------------------------------------------------------------
+// Занятые файлы
+// --------------------------------------------------------------------------
+
+Status MoveBusyFilesAside(const std::wstring& directory,
+                          std::vector<BusyFile>* moved) {
+  std::vector<BusyFile> local;
+  if (moved == nullptr) moved = &local;
+
+  // Первая неудача запоминается, но остальные файлы всё равно
+  // просматриваются: установщику важно знать обо всех занятых, а не о
+  // первом из них.
+  Status trouble = Status::Ok();
+  for (const std::wstring& relative : InstalledNames(directory)) {
+    if (!SafeRelative(relative)) continue;
+    const std::wstring full = JoinPath(directory, relative);
+    if (!PathExists(full) || !FileIsBusy(full)) continue;
+
+    auto busy = TakeAwayBusyFile(full);
+    if (!busy.ok()) {
+      if (trouble.ok()) trouble = busy.status();
+      continue;
+    }
+    moved->push_back(busy.value());
+  }
+  return trouble;
+}
+
+// --------------------------------------------------------------------------
 // Снос файлов
 // --------------------------------------------------------------------------
 
@@ -362,13 +474,24 @@ Status DeleteInstalledFiles(const std::wstring& directory,
       ++report->deleted;
       continue;
     }
-    // Занят — почти наверняка zor-shell.dll внутри Проводника. Пометка к
-    // удалению при перезагрузке честнее, чем требовать выйти из системы.
-    if (DeleteOnReboot(full)) {
-      report->locked.push_back(full);
-    } else {
-      report->kept.push_back(full);
+    // Занят — почти наверняка zor-shell.dll внутри Проводника. Файл
+    // уезжает с дороги, чтобы каталог программы исчез сегодня, а не
+    // после перезагрузки: человек просил удалить Zor, а не оставить от
+    // него каталог с библиотекой внутри.
+    auto moved = TakeAwayBusyFile(full);
+    if (moved.ok()) {
+      if (moved.value().gone) {
+        ++report->deleted;
+      } else {
+        report->busy.push_back(moved.value());
+      }
+      continue;
     }
+    // Унести не вышло — остаётся прежний способ: пометить на месте.
+    BusyFile busy;
+    busy.path = full;
+    busy.at_reboot = DeleteOnReboot(full);
+    report->busy.push_back(busy);
   }
 
   std::sort(directories.begin(), directories.end(),
@@ -387,7 +510,18 @@ Status DeleteInstalledFiles(const std::wstring& directory,
     auto rest = ListDirectory(directory);
     if (rest.ok()) {
       for (const FileInfo& item : rest.value()) {
-        report->kept.push_back(item.full_path);
+        // Занятые уже учтены выше. Называть их «не нашими файлами» —
+        // прямая неправда, а человек по такому списку решает, что
+        // удалить руками.
+        const bool counted =
+            std::any_of(report->busy.begin(), report->busy.end(),
+                        [&item](const BusyFile& busy) {
+                          return CompareStringOrdinal(
+                                     busy.path.c_str(), -1,
+                                     item.full_path.c_str(), -1,
+                                     TRUE) == CSTR_EQUAL;
+                        });
+        if (!counted) report->kept.push_back(item.full_path);
       }
     }
   }
@@ -447,17 +581,13 @@ Status RelaunchFromTemp(const std::wstring& arguments) {
     return Fail(Error::kInternal, "не удалось узнать путь к программе");
   }
 
-  std::wstring temp(MAX_PATH + 1, L'\0');
-  const DWORD written = GetTempPathW(static_cast<DWORD>(temp.size()),
-                                     temp.data());
-  if (written == 0 || written > temp.size()) {
-    return Fail(Error::kInternal, "не найден каталог временных файлов");
-  }
-  temp.resize(written);
+  auto temp = TempDirectory();
+  if (!temp.ok()) return temp.status();
 
   // Имя постоянное, а не случайное: прошлая копия, если она почему-то
   // осталась, перезапишется, а не добавится к ней.
-  const std::wstring copy = JoinPath(temp, L"zor-uninstall-stage.exe");
+  const std::wstring copy =
+      JoinPath(temp.value(), L"zor-uninstall-stage.exe");
   if (!CopyFileW(self.c_str(), copy.c_str(), FALSE)) {
     return Fail(Error::kIoWrite,
                 "не удалось скопировать программу в " + WideToUtf8(copy));
@@ -468,7 +598,7 @@ Status RelaunchFromTemp(const std::wstring& arguments) {
   startup.cb = sizeof(startup);
   PROCESS_INFORMATION process = {};
   if (!CreateProcessW(copy.c_str(), command.data(), nullptr, nullptr, FALSE, 0,
-                      nullptr, temp.c_str(), &startup, &process)) {
+                      nullptr, temp.value().c_str(), &startup, &process)) {
     ZOR_UNUSED_OK(DeleteFileW(copy.c_str()));
     return Fail(Error::kInternal, "не запустилась копия из временного каталога");
   }

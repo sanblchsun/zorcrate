@@ -13,7 +13,8 @@
 #
 # Порядок проверок повторяет жизнь программы: установка только для себя,
 # её удаление, установка для всех с командами меню, сверка переносимой
-# сборки с поставленной, удаление. Переносимый архив распаковывается
+# сборки с поставленной, обновление и удаление при занятой библиотеке
+# расширения оболочки, удаление. Переносимый архив распаковывается
 # Expand-Archive — то есть читается чужой реализацией zip, а не нашей.
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
@@ -91,6 +92,53 @@ function WaitUntilGone($path, $seconds = 60) {
     Start-Sleep -Milliseconds 500
   }
   return -not (Test-Path -LiteralPath $path)
+}
+
+# Занят ли файл так, что записать в него нельзя. Именно это и означает
+# «библиотека загружена в чужой процесс»: читать система даёт, писать —
+# нет.
+function FileBusy($path) {
+  if (-not (Test-Path -LiteralPath $path)) { return $false }
+  try {
+    $stream = [IO.File]::Open($path, "Open", "Write", "ReadWrite")
+    $stream.Close()
+    return $false
+  } catch {
+    return $true
+  }
+}
+
+# Загружает библиотеку в отдельный процесс и держит её там.
+#
+# Так её держит Проводник, исполняя команды меню; ждать, пока он это
+# сделает сам, проверка не может — он загружает библиотеку, когда сочтёт
+# нужным, и отпускает тоже сам. Отдельный powershell делает то же самое
+# тем же LoadLibrary, и проверка получается повторяемой.
+$holders = @()
+function HoldLibrary($path) {
+  $code = @"
+Add-Type -Name H -Namespace Hold -MemberDefinition '[DllImport("kernel32", CharSet=CharSet.Unicode, SetLastError=true)] public static extern System.IntPtr LoadLibraryW(string p);'
+if ([Hold.H]::LoadLibraryW('$path') -eq [IntPtr]::Zero) { exit 1 }
+Start-Sleep -Seconds 300
+"@
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+  $process = Start-Process powershell -PassThru -WindowStyle Hidden `
+             -ArgumentList @("-NoProfile", "-EncodedCommand", $encoded)
+  $script:holders += $process
+  $deadline = (Get-Date).AddSeconds(30)
+  while ((Get-Date) -lt $deadline) {
+    if (FileBusy $path) { break }
+    Start-Sleep -Milliseconds 300
+  }
+  return $process
+}
+
+function ReleaseLibrary($process) {
+  if ($null -eq $process) { return }
+  Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+  [void]$process.WaitForExit(10000)
+  # Образ из памяти уходит не в тот же миг, что процесс.
+  Start-Sleep -Milliseconds 500
 }
 
 function ShortcutTarget($path) {
@@ -357,7 +405,53 @@ try {
         ("файлов: " + $installed.Count + " и " + (Sha256Map $portable).Count)
 
   # ----------------------------------------------------------------------
+  Write-Output "--- занятая библиотека ---"
+  #
+  # zor-shell.dll Проводник загружает внутрь себя, и пока она там,
+  # система не даёт ни записать в файл, ни удалить его. Проверяется и
+  # то и другое: обновление поверх занятой библиотеки обязано её
+  # заменить, а удаление — не оставить от программы каталога.
+
+  $dll = Join-Path $allDir "zor-shell.dll"
+  $fresh = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
+  # Библиотека портится дописанным байтом: PE от этого не ломается и
+  # по-прежнему загружается, а хеш меняется — и потом видно, переписал
+  # её установщик или оставил прежнюю.
+  $stream = [IO.File]::Open($dll, "Append", "Write")
+  $stream.WriteByte(0x5A)
+  $stream.Close()
+  $tampered = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
+
+  $holder = HoldLibrary $dll
+  Check "библиотеку держит чужой процесс" (FileBusy $dll)
+
+  $code = Run $setup @("/silent", "/all", "/menu")
+  Check "установка поверх занятой библиотеки прошла" ($code -eq 0) `
+        ("код выхода " + $code)
+
+  $now = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
+  Check "занятая библиотека заменена новой" ($now -eq $fresh) `
+        $(if ($now -eq $tampered) { "осталась прежней" }
+          else { "хеш " + $now.Substring(0, 16) })
+
+  $aside = @(Get-ChildItem -LiteralPath $env:TEMP `
+             -Filter "zor-old-zor-shell.dll*" -ErrorAction SilentlyContinue |
+             Where-Object {
+               (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash `
+                 -eq $tampered })
+  Check "прежняя библиотека убрана в каталог временных файлов" `
+        ($aside.Count -ge 1) ("найдено: " + $aside.Count)
+
+  ReleaseLibrary $holder
+
+  # ----------------------------------------------------------------------
   Write-Output "--- удаление установки для всех ---"
+
+  # Удаление идёт при занятой библиотеке — так и бывает в жизни:
+  # человек пользовался командами меню, и Проводник держит библиотеку
+  # внутри себя.
+  $holder = HoldLibrary $dll
+  Check "перед удалением библиотека занята" (FileBusy $dll)
 
   $code = Run (Join-Path $allDir "zor-uninstall.exe") @("/silent")
   [void](WaitUntilGone (Join-Path $allDir "zor.exe"))
@@ -367,6 +461,14 @@ try {
                                   "zor-uninstall.exe")).Count
   Check "программы удалены" ($left -eq 3) `
         ("осталось файлов: " + (3 - $left))
+
+  Check "каталог программы убран, хотя библиотека была занята" `
+        (WaitUntilGone $allDir 30) `
+        ("осталось: " + ((Get-ChildItem -LiteralPath $allDir -Force `
+            -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.Name }) -join " "))
+
+  ReleaseLibrary $holder
 
   Check "запись о программе снята" (-not (RegKeyExists $machineKey))
   Check "команды меню сняты" `
@@ -388,6 +490,11 @@ try {
         (-not (RegKeyExists "HKCU:\Software\Classes\Zor.zip"))
 } finally {
   # Что бы ни случилось, машина возвращается в прежнее состояние.
+  foreach ($process in $holders) { ReleaseLibrary $process }
+  Get-ChildItem -LiteralPath $env:TEMP -Filter "zor-old-*" `
+                -ErrorAction SilentlyContinue |
+    Remove-Item -Force -ErrorAction SilentlyContinue
+
   $cleaner = $null
   foreach ($candidate in @((Join-Path $portableDir "zor-$version-x86_64\zor.exe"),
                            (Join-Path $allDir "zor.exe"),

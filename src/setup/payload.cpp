@@ -105,6 +105,17 @@ Result<std::vector<std::wstring>> ExtractPayload(const std::wstring& directory,
 
   ZOR_RETURN_IF_ERROR(archive.value()->Extract({}, &sink));
 
+  // О неудавшихся файлах распаковка сообщает не отказом, а списком: для
+  // обычного архива это верно — десять испорченных файлов из тысячи не
+  // причина бросать остальные. Для установки не годится вовсе:
+  // поставленный выпуск наполовину хуже честного отказа. Так и
+  // пропадала zor-shell.dll, занятая Проводником, — установщик
+  // сообщал об успехе, а библиотека оставалась от прежнего выпуска.
+  if (!sink.report().errors.empty()) {
+    return Fail(Error::kIoWrite,
+                "при установке не записан файл: " + sink.report().errors[0]);
+  }
+
   std::vector<std::wstring> written;
   for (size_t i = 0; i < archive.value()->EntryCount(); ++i) {
     const Entry& entry = archive.value()->EntryAt(i);

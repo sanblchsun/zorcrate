@@ -132,6 +132,9 @@ std::wstring StageArguments(const InstallOptions& options) {
   return arguments;
 }
 
+// Строка в журнал установки; сам журнал — ниже, у молчаливой установки.
+void WriteLog(const std::wstring& message);
+
 // Часть, которой нужны права на машинной установке: файлы, запись о
 // программе, ярлык, команды меню.
 zor::Status InstallFiles(const InstallOptions& options) {
@@ -140,6 +143,25 @@ zor::Status InstallFiles(const InstallOptions& options) {
                      "не создан каталог " +
                          zor::win::WideToUtf8(options.directory));
   }
+
+  // Установка поверх прежней: файл, загруженный в чужой процесс,
+  // система перезаписать не даёт, а zor-shell.dll Проводник держит
+  // внутри себя. Такие файлы убираются с дороги до распаковки — иначе
+  // новый выпуск встаёт рядом с библиотекой от прежнего.
+  std::vector<zor::win::BusyFile> moved;
+  const zor::Status busy =
+      zor::win::MoveBusyFilesAside(options.directory, &moved);
+  for (const zor::win::BusyFile& file : moved) {
+    std::wstring line = L"занятый файл убран с дороги: " + file.path;
+    if (file.gone) {
+      line += L" — и удалён";
+    } else {
+      line += L" → " + file.moved_to;
+      if (file.at_reboot) line += L" (удалится при перезагрузке)";
+    }
+    WriteLog(line);
+  }
+  ZOR_RETURN_IF_ERROR(busy);
 
   auto files = zor::setup::ExtractPayload(options.directory, nullptr, nullptr);
   if (!files.ok()) return files.status();
@@ -198,9 +220,6 @@ zor::Status Validate(const InstallOptions& options) {
   }
   return zor::Status::Ok();
 }
-
-// Строка в журнал установки; сам журнал — ниже, у молчаливой установки.
-void WriteLog(const std::wstring& message);
 
 // Весь порядок установки целиком.
 zor::Status Perform(const Arguments& arguments, HWND parent) {

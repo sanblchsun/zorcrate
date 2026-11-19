@@ -177,9 +177,24 @@ void RemoveMachineRecords(const Arguments& arguments,
 std::wstring Describe(const zor::win::RemovalReport& report,
                       const std::vector<std::wstring>& problems) {
   std::wstring text = L"Zor удалён.";
-  if (!report.locked.empty()) {
-    text += L"\n\nЗаняты Проводником и будут удалены при перезагрузке:";
-    for (const std::wstring& path : report.locked) text += L"\n" + path;
+  if (!report.busy.empty()) {
+    // Занятые файлы каталог программы уже не держат: он убран. Но
+    // сказать о них всё равно надо — файл ещё существует, и человек
+    // вправе знать, где он и когда исчезнет.
+    text += L"\n\nБыли заняты другим процессом (обычно Проводником):";
+    for (const zor::win::BusyFile& busy : report.busy) {
+      text += L"\n" + busy.path;
+      if (busy.moved_to.empty()) {
+        text += busy.at_reboot
+                    ? L"\n    будет удалён при перезагрузке"
+                    : L"\n    удалить не удалось, сотрите его сами";
+      } else if (busy.at_reboot) {
+        text += L"\n    убран из каталога программы, "
+                L"будет удалён при перезагрузке";
+      } else {
+        text += L"\n    убран в " + busy.moved_to;
+      }
+    }
   }
   if (!report.kept.empty()) {
     text += L"\n\nОставлено на месте — это не наши файлы:";
