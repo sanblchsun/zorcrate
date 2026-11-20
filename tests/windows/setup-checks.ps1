@@ -92,8 +92,13 @@ function Run($exe, $arguments) {
 #
 # Процесс создаётся напрямую, а не через Start-Process: тот при
 # перенаправленном выводе возвращает объект без кода выхода, и проверка
-# сравнивала бы код с пустотой. Вывод читается до ожидания конца —
-# иначе на большом выводе и процесс, и проверка ждали бы друг друга.
+# сравнивала бы код с пустотой.
+#
+# Вывод читается не ReadToEnd, а задачей: ReadToEnd ждёт закрытия
+# потока, то есть конца процесса, и защита по времени после него не
+# срабатывает вовсе. Проверено на опыте: испорченная сборка показала
+# окно вместо вывода в консоль, и набор повис насмерть — ровно то, от
+# чего защита и ставилась.
 function RunCaptured($exe, $arguments, [ref]$output) {
   $start = New-Object Diagnostics.ProcessStartInfo
   $start.FileName = $exe
@@ -105,12 +110,17 @@ function RunCaptured($exe, $arguments, [ref]$output) {
   $start.StandardOutputEncoding = [Text.Encoding]::UTF8
 
   $process = [Diagnostics.Process]::Start($start)
-  $output.Value = $process.StandardOutput.ReadToEnd()
+  $reading = $process.StandardOutput.ReadToEndAsync()
+  $killed = $false
   if (-not $process.WaitForExit(120000)) {
     $process.Kill()
     [void]$process.WaitForExit(5000)
-    return -1
+    $killed = $true
   }
+  # Процесс кончился — поток закрыт, и чтение завершается само.
+  [void]$reading.Wait(10000)
+  if ($reading.IsCompleted) { $output.Value = $reading.Result }
+  if ($killed) { return -1 }
   return $process.ExitCode
 }
 
