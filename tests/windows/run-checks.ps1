@@ -166,6 +166,61 @@ Check "Проводник распознаёт наш архив" ($ns -ne $null
 
 # --------------------------------------------------------------------------
 Write-Output ""
+Write-Output "=== формат по расширению имени ==="
+# Формат создаваемого архива задаётся расширением. Расширение, которого
+# Zor не создаёт, прежде молча давало zip под чужим именем: такой файл
+# читала только наша же программа, а для всех остальных он был
+# испорченным. Теперь это отказ.
+Remove-Item -Recurse -Force fmt -ErrorAction SilentlyContinue
+New-Item -ItemType Directory fmt -Force | Out-Null
+Set-Content -LiteralPath "fmt\файл.txt" -Value "содержимое" -Encoding UTF8
+
+foreach ($name in @("проба.gz", "проба.rar", "проба.tar.bz2", "проба")) {
+  Remove-Item -Force -LiteralPath $name -ErrorAction SilentlyContinue
+  $message = (& $zor a $name fmt -q 2>&1 | Out-String)
+  $code = $LASTEXITCODE
+  Check "«$name» — отказ, а не zip с чужим именем" `
+        ($code -eq 2 -and -not (Test-Path -LiteralPath $name)) `
+        ("код выхода $code, файл создан: " + (Test-Path -LiteralPath $name))
+  Check "«$name» — в отказе сказано, чем задаётся формат" `
+        ($message -match "расширением" -and $message -match "\.tar\.gz") `
+        $message.Trim()
+}
+
+# И то, что создаётся, по-прежнему создаётся — каждым из четырёх путей.
+# Проверяется содержимое файла, а не его имя: zip, названный «.7z»,
+# прошёл бы проверку по имени.
+$magic = @{
+  "годно.zip"    = @{ offset = 0;   bytes = @(0x50, 0x4B, 0x03, 0x04) }
+  "годно.7z"     = @{ offset = 0;   bytes = @(0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C) }
+  "годно.tar"    = @{ offset = 257; bytes = @(0x75, 0x73, 0x74, 0x61, 0x72) }
+  "годно.tar.gz" = @{ offset = 0;   bytes = @(0x1F, 0x8B) }
+}
+foreach ($name in @("годно.zip", "годно.7z", "годно.tar", "годно.tar.gz")) {
+  Remove-Item -Force -LiteralPath $name -ErrorAction SilentlyContinue
+  & $zor a $name fmt -q | Out-Null
+  $created = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $name)
+  $right = $false
+  if ($created) {
+    $expected = $magic[$name].bytes
+    $stream = [IO.File]::OpenRead((Join-Path $work $name))
+    try {
+      [void]$stream.Seek($magic[$name].offset, [IO.SeekOrigin]::Begin)
+      $buffer = New-Object byte[] $expected.Count
+      if ($stream.Read($buffer, 0, $expected.Count) -eq $expected.Count) {
+        $right = $true
+        for ($i = 0; $i -lt $expected.Count; $i++) {
+          if ($buffer[$i] -ne $expected[$i]) { $right = $false }
+        }
+      }
+    } finally { $stream.Close() }
+  }
+  Check "«$name» создан, и в файле действительно этот формат" `
+        ($created -and $right) ("создан: $created, байты те: $right")
+}
+
+# --------------------------------------------------------------------------
+Write-Output ""
 Write-Output "=== имена на разных языках ==="
 Remove-Item -Recurse -Force names -ErrorAction SilentlyContinue
 New-Item -ItemType Directory names -Force | Out-Null

@@ -268,7 +268,8 @@ void PrintUsage() {
   out.Line(L"  --tolerate        читать повреждённый архив, насколько можно");
   out.Line(L"  -q                меньше сообщений");
   out.Line();
-  out.Line(L"Создаются zip, 7z, tar и tar.gz — формат по расширению имени.");
+  out.Line(L"Создаются zip, 7z, tar и tar.gz — формат по расширению имени;");
+  out.Line(L"с другим расширением программа откажется, а не создаст zip.");
   out.Line(L"Читаются также rar, iso, cab, gz, bz2 и tar.bz2.");
 }
 
@@ -591,6 +592,22 @@ int CommandAdd(const Options& options) {
                         EndsWithIgnoringCase(options.archive, L".tgz");
   const bool make_tar =
       make_tgz || EndsWithIgnoringCase(options.archive, L".tar");
+  const bool make_zip = EndsWithIgnoringCase(options.archive, L".zip");
+
+  // Незнакомое расширение — отказ, а не zip с чужим именем.
+  //
+  // Прежде «zor a архив.gz файлы» молча писал zip и называл его .gz.
+  // Распаковать такое смог бы только тот, кто читает содержимое, а не
+  // имя, — то есть мы сами; для всех остальных это был испорченный
+  // файл. Сжимать в gz нам пока нечем, и сказать об этом честнее, чем
+  // сделать вид, что просьба понята.
+  if (!make_zip && !make_seven && !make_tar) {
+    zor::Console::Err().Line(L"ошибка: по имени «" + options.archive +
+                             L"» не видно, какой формат создавать");
+    zor::Console::Err().Line(
+        L"формат задаётся расширением: .zip, .7z, .tar, .tar.gz (.tgz)");
+    return 2;
+  }
 
   // Шифрование есть только в zip. Проверяем до создания файла: иначе на
   // диске останется пустой архив от неудачной попытки. А создать
@@ -675,6 +692,8 @@ int CommandAdd(const Options& options) {
     }
     writer = std::move(created.value());
   } else {
+    // Остаётся zip: расширение уже проверено выше, и «иначе zip» здесь
+    // не догадка, а единственный оставшийся случай.
     auto created = zor::zip::ZipWriter::Create(output.value().get(),
                                                write_options);
     if (!created.ok()) {
