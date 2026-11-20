@@ -40,8 +40,9 @@ class DialogBuilder {
   void AddRadioButton(const std::wstring& text, int id, int x, int y,
                       int width, int height, bool first_in_group);
   void AddComboBox(int id, int x, int y, int width, int height);
+  // Номер рамке нужен лишь тогда, когда её подпись меняется на ходу.
   void AddGroupBox(const std::wstring& text, int x, int y, int width,
-                   int height);
+                   int height, int id = -1);
   void AddProgressBar(int id, int x, int y, int width, int height);
 
   // Показывает диалог и возвращает код завершения.

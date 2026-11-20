@@ -51,8 +51,10 @@ function ReadLog($path) {
   }
 }
 
+# Запас времени: проверки создают четыре архива из окна, каждый с
+# отдельным запуском программы, и ещё распаковывают их обратно.
 $waited = 0
-while ($waited -lt 300) {
+while ($waited -lt 420) {
   Start-Sleep -Seconds 2
   $waited += 2
   if ((Test-Path $log) -and (ReadLog $log) -match "проверка завершена") { break }

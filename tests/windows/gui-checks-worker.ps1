@@ -68,6 +68,10 @@ public class ZorWin {
   public static extern IntPtr SendMessageW(IntPtr h, uint msg, IntPtr w, string l);
   [DllImport("user32.dll")]
   public static extern bool PostMessageW(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  // Тот же SendMessage, но lParam — число или окно, а не строка.
+  [DllImport("user32.dll", EntryPoint="SendMessageW")]
+  public static extern IntPtr SendMessagePtrW(IntPtr h, uint msg, IntPtr w,
+                                              IntPtr l);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)]
   public static extern int GetWindowTextW(IntPtr h, StringBuilder text, int max);
   [DllImport("user32.dll")]
@@ -221,6 +225,10 @@ $IDC_SETUP_ASSOCIATE = 105
 $IDC_SETUP_SHELL_MENU = 106
 $IDC_SETUP_START_MENU = 107
 $IDC_ARCHIVE_PATH = 2001       # поле имени в диалоге создания архива
+$IDC_FORMAT = 2009             # список форматов там же
+$IDC_PASSWORD = 2004
+$CB_SETCURSEL = 0x014E
+$CBN_SELCHANGE = 1
 $IDM_VIEW_THEME_SYSTEM = 302   # обозначения из resource.h
 $IDM_VIEW_THEME_LIGHT = 303
 $IDM_VIEW_THEME_DARK = 304
@@ -989,12 +997,48 @@ function SameTree($first, $second) {
   return $true
 }
 
-function CheckCreateTar {
-  $work = "C:\zortest\tar-проба"
+# Форматы в списке окна создания: номер в списке — это порядок строк,
+# расширение — то, что список обязан подставить в имя, и признак в самом
+# файле, по которому видно, что создан именно этот формат, а не zip с
+# чужим расширением.
+#
+# Шифрование есть только в zip, и для остальных форматов поля пароля
+# обязаны быть отключены: человек, набравший пароль и получивший архив
+# без защиты, считал бы данные защищёнными.
+$createFormats = @(
+  @{ name = "ZIP";    extension = ".zip";
+     offset = 0;   magic = @(0x50, 0x4B, 0x03, 0x04); crypto = $true },
+  @{ name = "7z";     extension = ".7z";
+     offset = 0;   magic = @(0x37, 0x7A, 0xBC, 0xAF, 0x27, 0x1C); crypto = $false },
+  @{ name = "TAR";    extension = ".tar";
+     offset = 257; magic = @(0x75, 0x73, 0x74, 0x61, 0x72); crypto = $false },
+  @{ name = "TAR.GZ"; extension = ".tar.gz";
+     offset = 0;   magic = @(0x1F, 0x8B); crypto = $false }
+)
+
+# Байты файла в заданном месте. У tar опознавательная строка лежит не в
+# начале, а со смещения 257 — поэтому место задаётся, а не угадывается.
+function BytesAt($path, $offset, $expected) {
+  try { $stream = [IO.File]::OpenRead($path) } catch { return $false }
+  try {
+    [void]$stream.Seek($offset, [IO.SeekOrigin]::Begin)
+    $buffer = New-Object byte[] $expected.Count
+    if ($stream.Read($buffer, 0, $expected.Count) -ne $expected.Count) {
+      return $false
+    }
+    for ($i = 0; $i -lt $expected.Count; $i++) {
+      if ($buffer[$i] -ne $expected[$i]) { return $false }
+    }
+    return $true
+  } finally { $stream.Close() }
+}
+
+function CheckCreateFormats {
+  $work = "C:\zortest\формат-проба"
   $sources = "$work\исходные"
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -Path $sources -ItemType Directory -Force | Out-Null
-  Set-Content -Path "$sources\записка.txt" -Value "содержимое для tar" `
+  Set-Content -Path "$sources\записка.txt" -Value "содержимое для проверки" `
               -Encoding UTF8
   New-Item -Path "$sources\вложено" -ItemType Directory -Force | Out-Null
   Set-Content -Path "$sources\вложено\второй.txt" -Value "ещё один" `
@@ -1002,21 +1046,41 @@ function CheckCreateTar {
   $expected = Sha256Map $sources
 
   $number = 0
-  foreach ($name in @("из-окна.tar", "из-окна.tar.gz")) {
+  foreach ($format in $createFormats) {
+    $index = $number
     $number++
-    $archive = "$work\$name"
+    # Имя не набирается руками: его предлагает само окно, а расширение в
+    # нём обязан поменять выбор формата. Ради этого проверка и есть —
+    # до списка форматов другого способа получить не zip не было.
+    $archive = "$sources" + $format.extension
     $process = Start-Process -FilePath $gui `
                              -ArgumentList @("--add", $sources) -PassThru
     try {
       $dialog = WaitFor { FindByTitle "Создание архива" } 10
       if ($dialog -eq [IntPtr]::Zero) {
-        Check "диалог создания открылся ($name)" $false ""
+        Check "диалог создания открылся ($($format.name))" $false ""
         continue
       }
 
-      $field = [ZorWin]::GetDlgItem($dialog, $IDC_ARCHIVE_PATH)
-      [void][ZorWin]::SendMessageW($field, $WM_SETTEXT, [IntPtr]::Zero,
-                                   $archive)
+      $combo = [ZorWin]::GetDlgItem($dialog, $IDC_FORMAT)
+      [void][ZorWin]::SendMessagePtrW($combo, $CB_SETCURSEL, [IntPtr]$index,
+                                      [IntPtr]::Zero)
+      # Окно узнаёт о выборе из списка этим сообщением — ровно его
+      # присылает система, когда человек щёлкает по строке списка.
+      [void][ZorWin]::SendMessagePtrW(
+          $dialog, $WM_COMMAND,
+          [IntPtr](($CBN_SELCHANGE -shl 16) -bor $IDC_FORMAT), $combo)
+
+      $typed = [ZorWin]::ControlText(
+          [ZorWin]::GetDlgItem($dialog, $IDC_ARCHIVE_PATH))
+      Check "$($format.name): список подставил расширение в имя" `
+            ($typed -eq $archive) ("в поле: " + $typed)
+
+      $allowed = [ZorWin]::IsWindowEnabled(
+          [ZorWin]::GetDlgItem($dialog, $IDC_PASSWORD))
+      Check "$($format.name): пароль спрашивается там, где шифрование есть" `
+            ($allowed -eq $format.crypto) ("поле пароля доступно: " + $allowed)
+
       [void][ZorWin]::PostMessageW($dialog, $WM_COMMAND, [IntPtr]$IDOK,
                                    [IntPtr]::Zero)
 
@@ -1025,19 +1089,23 @@ function CheckCreateTar {
         if (Test-Path -LiteralPath $archive) { $appeared = $true; break }
         Start-Sleep -Milliseconds 200
       }
-      Check "окно создало $name" $appeared ""
+      Check "$($format.name): окно создало $($format.extension)" $appeared ""
       if (-not $appeared) { continue }
+
+      Start-Sleep -Milliseconds 500
+      Check "$($format.name): в файле и правда этот формат" `
+            (BytesAt $archive $format.offset $format.magic) `
+            "первые байты не те"
 
       # Сверяется содержимое, а не вывод списка: совпадение имён
       # ничего не доказывает, а разбирать текст, пришедший из чужой
       # кодовой страницы консоли, — отдельный источник ложных провалов.
-      Start-Sleep -Milliseconds 500
       $into = "$work\извлечено$number"
       & $zor x $archive -o $into --overwrite | Out-Null
       $got = if (Test-Path -LiteralPath "$into\исходные") {
         Sha256Map "$into\исходные"
       } else { @{} }
-      Check "$name распаковывается в те же файлы" `
+      Check "$($format.name): распаковывается в те же файлы" `
             (SameTree $expected $got) `
             ("файлов: " + $got.Count + ", ожидалось " + $expected.Count)
     } finally {
@@ -1052,7 +1120,7 @@ function CheckCreateTar {
 }
 
 Run "внешний вид" { CheckAppearance }
-Run "создание tar" { CheckCreateTar }
+Run "создание архивов из окна" { CheckCreateFormats }
 Run "оформление" { CheckTheme }
 Run "читаемость подписей" { CheckReadable }
 Run "окно установщика" { CheckSetupWindow }

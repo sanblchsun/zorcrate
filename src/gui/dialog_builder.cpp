@@ -125,8 +125,8 @@ void DialogBuilder::AddComboBox(int id, int x, int y, int width, int height) {
 }
 
 void DialogBuilder::AddGroupBox(const std::wstring& text, int x, int y,
-                                int width, int height) {
-  AddControl(kClassButton, text, -1, x, y, width, height, BS_GROUPBOX);
+                                int width, int height, int id) {
+  AddControl(kClassButton, text, id, x, y, width, height, BS_GROUPBOX);
 }
 
 void DialogBuilder::AddProgressBar(int id, int x, int y, int width,

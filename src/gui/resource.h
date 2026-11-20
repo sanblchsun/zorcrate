@@ -38,6 +38,8 @@
 #define IDC_SHOW_PASSWORD    2006
 #define IDC_SOURCE_INFO      2007
 #define IDC_AES_BITS         2008
+#define IDC_FORMAT           2009
+#define IDC_CRYPTO_GROUP     2010
 
 // Диалог ввода пароля при чтении
 #define IDC_ASK_ENTRY        2201
