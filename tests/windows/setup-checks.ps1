@@ -83,6 +83,37 @@ function Run($exe, $arguments) {
   return $process.ExitCode
 }
 
+# То же, но с перехватом того, что программа написала в консоль.
+#
+# Молчаливая установка — для сценариев, и сценарию нужно знать, чем всё
+# кончилось. Окна у неё нет, своей консоли у оконной программы тоже нет:
+# она пишет в консоль того, кто её запустил. Здесь вывод уводится в файл
+# — это тот же случай, что «zor-setup.exe /silent > файл».
+#
+# Процесс создаётся напрямую, а не через Start-Process: тот при
+# перенаправленном выводе возвращает объект без кода выхода, и проверка
+# сравнивала бы код с пустотой. Вывод читается до ожидания конца —
+# иначе на большом выводе и процесс, и проверка ждали бы друг друга.
+function RunCaptured($exe, $arguments, [ref]$output) {
+  $start = New-Object Diagnostics.ProcessStartInfo
+  $start.FileName = $exe
+  $start.Arguments = (($arguments | ForEach-Object {
+      if ($_ -match "\s") { '"' + $_ + '"' } else { $_ } }) -join " ")
+  $start.UseShellExecute = $false
+  $start.RedirectStandardOutput = $true
+  # Перенаправленный вывод программа пишет в UTF-8, см. console.cpp.
+  $start.StandardOutputEncoding = [Text.Encoding]::UTF8
+
+  $process = [Diagnostics.Process]::Start($start)
+  $output.Value = $process.StandardOutput.ReadToEnd()
+  if (-not $process.WaitForExit(120000)) {
+    $process.Kill()
+    [void]$process.WaitForExit(5000)
+    return -1
+  }
+  return $process.ExitCode
+}
+
 # Программа удаления заканчивает работу из временного каталога, поэтому
 # её запуск возвращается раньше, чем всё удалено.
 function WaitUntilGone($path, $seconds = 60) {
@@ -219,10 +250,29 @@ Remove-Item -LiteralPath (Join-Path $env:TEMP "zor-setup.log") -Force `
 
 try {
   # ----------------------------------------------------------------------
+  Write-Output "--- запуск из командной строки ---"
+
+  $usage = ""
+  $code = RunCaptured $setup @("/?") ([ref]$usage)
+  Check "«/?» рассказывает о ключах и кодах выхода" `
+        ($code -eq 0 -and $usage -match "/silent" -and $usage -match "/dir=" -and
+         $usage -match "Коды выхода") ("код " + $code + ": " + $usage.Trim())
+
+  $complaint = ""
+  $code = RunCaptured $setup @("/silent", "/такого-ключа-нет") ([ref]$complaint)
+  Check "непонятный ключ: код 2 и объяснение в консоль" `
+        ($code -eq 2 -and $complaint -match "такого-ключа-нет" -and
+         $complaint -match "/\?") ("код " + $code + ": " + $complaint.Trim())
+
+  # ----------------------------------------------------------------------
   Write-Output "--- установка только для себя ---"
 
-  $code = Run $setup @("/silent", "/user", "/no-menu")
+  $said = ""
+  $code = RunCaptured $setup @("/silent", "/user", "/no-menu") ([ref]$said)
   Check "установка прошла" ($code -eq 0) ("код выхода " + $code)
+  Check "молчаливая установка рассказала о себе в консоль" `
+        ($said -match "установка Zor" -and $said -match "готово" -and
+         $said -match [regex]::Escape($userDir)) $said.Trim()
 
   $missing = MissingFiles $userDir ($payload + @("zor-files.txt"))
   Check "все файлы на месте" ($missing.Count -eq 0) ("нет: " + ($missing -join " "))
@@ -425,9 +475,14 @@ try {
   $holder = HoldLibrary $dll
   Check "библиотеку держит чужой процесс" (FileBusy $dll)
 
-  $code = Run $setup @("/silent", "/all", "/menu")
+  $said = ""
+  $code = RunCaptured $setup @("/silent", "/all", "/menu") ([ref]$said)
   Check "установка поверх занятой библиотеки прошла" ($code -eq 0) `
         ("код выхода " + $code)
+  # Журнал и консоль говорят одно и то же: сценарий, запустивший
+  # установку, не должен ходить за подробностями в %TEMP%.
+  Check "о занятом файле сказано и в консоль" `
+        ($said -match "занятый файл убран с дороги") $said.Trim()
 
   $now = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
   Check "занятая библиотека заменена новой" ($now -eq $fresh) `

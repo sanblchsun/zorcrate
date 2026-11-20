@@ -7,7 +7,13 @@
 //     /no-assoc        не связывать расширения
 //     /no-menu         без команд в меню Проводника
 //     /no-startmenu    без ярлыка
+//   zor-setup.exe /?                   справка по ключам
 //   zor-setup.exe /machine-stage …     внутреннее: часть с правами
+//
+// Запущенная из cmd, молчаливая установка рассказывает о себе в ту же
+// консоль и заканчивается кодом выхода, см. kExit* ниже. Своей консоли
+// оконная программа не получает, но консоль запустившего наследует —
+// этого и достаточно, см. console.h.
 //
 // Почему установка разделена на две части. Запись для всех пользователей
 // требует прав администратора, а права получает отдельный процесс — и
@@ -26,6 +32,7 @@
 #include "dialog_builder.h"
 #include "theme.h"
 #include "platform/win/assoc.h"
+#include "platform/win/console.h"
 #include "platform/win/fs.h"
 #include "platform/win/install.h"
 #include "setup/payload.h"
@@ -62,6 +69,7 @@ struct Arguments {
   InstallOptions options;
   bool silent = false;
   bool machine_stage = false;   // часть с правами администратора
+  bool help = false;            // /? — рассказать о ключах и уйти
   bool bad = false;
   std::wstring complaint;
 };
@@ -83,7 +91,10 @@ Arguments ParseArguments() {
 
   for (int i = 1; i < count; ++i) {
     const std::wstring word = words[i];
-    if (word == L"/silent" || word == L"/S" || word == L"/s") {
+    if (word == L"/?" || word == L"/help" || word == L"--help" ||
+        word == L"/h") {
+      result.help = true;
+    } else if (word == L"/silent" || word == L"/S" || word == L"/s") {
       result.silent = true;
     } else if (word == L"/machine-stage") {
       result.machine_stage = true;
@@ -283,6 +294,11 @@ zor::Status Perform(const Arguments& arguments, HWND parent) {
 // где-то назвать надо: окна у неё нет, а консоли у графической программы
 // не бывает.
 void WriteLog(const std::wstring& message) {
+  // То же сообщение — в консоль запустившего, если она есть. Своей
+  // консоли у оконной программы нет, и когда её запустили из
+  // Проводника, здесь не происходит ничего.
+  zor::Console::Out().Line(message);
+
   std::wstring temp(MAX_PATH + 1, L'\0');
   const DWORD written =
       GetTempPathW(static_cast<DWORD>(temp.size()), temp.data());
@@ -537,8 +553,61 @@ int ShowWindowFlow(HINSTANCE instance, Arguments* arguments) {
 
 }  // namespace
 
+// Справка по ключам. Та же и в окне, если консоли нет: человек,
+// запустивший «zor-setup.exe /?» двойным щелчком, тоже заслуживает
+// ответа.
+void ShowUsage() {
+  const std::wstring text =
+      L"Установка Zor " + std::wstring(zor::kZorVersionWide) +
+      L"\n"
+      L"\n"
+      L"  zor-setup.exe                   окно установки\n"
+      L"  zor-setup.exe /silent [ключи]   без вопросов, для сценариев\n"
+      L"\n"
+      L"Ключи:\n"
+      L"  /all             для всех пользователей, в Program Files;\n"
+      L"                   нужны права администратора\n"
+      L"  /user            только для себя, в AppData\\Local\\Programs\n"
+      L"  /dir=<каталог>   куда ставить\n"
+      L"  /no-assoc        не связывать расширения архивов\n"
+      L"  /no-menu         без команд в меню Проводника\n"
+      L"  /no-startmenu    без ярлыка в меню «Пуск»\n"
+      L"  /?               эта справка\n"
+      L"\n"
+      L"Коды выхода: 0 — готово, 1 — не удалось, 2 — ошибка в ключах,\n"
+      L"3 — отказано в правах администратора.\n"
+      L"\n"
+      L"Из cmd это выглядит так:\n"
+      L"  zor-setup.exe /silent /all /menu\n"
+      L"  if errorlevel 1 echo установка не удалась\n"
+      L"\n"
+      L"Ход установки идёт и в консоль, и в журнал %TEMP%\\zor-setup.log.";
+
+  if (zor::Console::Out().Available()) {
+    zor::Console::Out().Line(text);
+    return;
+  }
+  MessageBoxW(nullptr, text.c_str(), L"Установка Zor",
+              MB_OK | MB_ICONINFORMATION);
+}
+
+// Чем кончилась молчаливая установка — словами, а не только кодом.
+void ReportOutcome(const Arguments& arguments, const zor::Status& status) {
+  if (status.ok()) {
+    WriteLog(L"готово: Zor " + std::wstring(zor::kZorVersionWide) +
+             L" поставлен в " + arguments.options.directory);
+    return;
+  }
+  WriteLog(L"ошибка: " + zor::win::Utf8ToWide(status.message()));
+}
+
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
   Arguments arguments = ParseArguments();
+
+  if (arguments.help) {
+    ShowUsage();
+    return kExitOk;
+  }
 
   if (arguments.bad) {
     if (!arguments.silent) {
@@ -546,13 +615,22 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                   MB_OK | MB_ICONWARNING);
     }
     WriteLog(L"ошибка в доводах: " + arguments.complaint);
+    WriteLog(L"ключи перечисляет «zor-setup.exe /?»");
     return kExitBadArguments;
   }
 
   if (!arguments.silent) return ShowWindowFlow(instance, &arguments);
 
+  if (!arguments.machine_stage) {
+    WriteLog(L"установка Zor " + std::wstring(zor::kZorVersionWide) + L": " +
+             (arguments.options.scope == InstallScope::kAllUsers
+                  ? L"для всех пользователей"
+                  : L"только для себя") +
+             L", " + arguments.options.directory);
+  }
+
   const zor::Status status = Perform(arguments, nullptr);
+  ReportOutcome(arguments, status);
   if (status.ok()) return kExitOk;
-  WriteLog(zor::win::Utf8ToWide(status.message()));
   return status.code() == zor::Error::kCancelled ? kExitCancelled : kExitFailed;
 }
