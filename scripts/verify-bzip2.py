@@ -13,7 +13,7 @@
     вытягивающий, и его внутренние границы не должны зависеть от того,
     по сколько байт их читают.
 
-    scripts/verify-bzip2.py build-native/zor_bzip2_tool
+    scripts/verify-bzip2.py build-native/zorcrate_bzip2_tool
 """
 
 import bz2

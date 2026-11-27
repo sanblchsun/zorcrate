@@ -4,7 +4,7 @@
 
 #include <cstring>
 
-namespace zor::gui {
+namespace zorcrate::gui {
 namespace {
 
 // Обозначения встроенных классов элементов, заданные системой.
@@ -157,4 +157,4 @@ INT_PTR DialogBuilder::Show(HWND parent, HINSTANCE instance,
       procedure, parameter);
 }
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

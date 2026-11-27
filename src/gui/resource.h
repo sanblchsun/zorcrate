@@ -46,8 +46,8 @@
 #define IDC_ASK_PASSWORD     2202
 #define IDC_ASK_SHOW         2203
 
-// Диалог связи форматов с Zor: отметки идут подряд, по одной на формат
-// из zor::win::KnownFormats().
+// Диалог связи форматов с Zorcrate: отметки идут подряд, по одной на формат
+// из zorcrate::win::KnownFormats().
 #define IDC_ASSOC_FIRST      2301
 #define IDC_SHELL_MENU       2310
 

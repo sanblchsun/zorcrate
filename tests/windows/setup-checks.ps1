@@ -2,13 +2,13 @@
 #
 # Пишет в ветвь реестра всей машины и в Program Files, поэтому требует
 # прав администратора. Исходное состояние проверяется до начала: если
-# Zor на машине уже стоит, проверка отказывается работать, чтобы не
+# Zorcrate на машине уже стоит, проверка отказывается работать, чтобы не
 # снести чужую установку.
 #
-#   scripts/windows/vm.sh put dist/zor-0.2.0-x86_64-setup.exe \
-#                             C:/zortest/zor-setup.exe
-#   scripts/windows/vm.sh put dist/zor-0.2.0-x86_64.zip \
-#                             C:/zortest/zor-portable.zip
+#   scripts/windows/vm.sh put dist/zorcrate-0.2.0-x86_64-setup.exe \
+#                             C:/zorcratetest/zorcrate-setup.exe
+#   scripts/windows/vm.sh put dist/zorcrate-0.2.0-x86_64.zip \
+#                             C:/zorcratetest/zorcrate-portable.zip
 #   scripts/windows/vm.sh script tests/windows/setup-checks.ps1
 #
 # Порядок проверок повторяет жизнь программы: установка только для себя,
@@ -19,20 +19,20 @@
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$setup = "C:\zortest\zor-setup.exe"
-$portableZip = "C:\zortest\zor-portable.zip"
-$sample = "C:\zortest\test.7z"
-$userDir = Join-Path $env:LOCALAPPDATA "Programs\Zor"
-$allDir = Join-Path $env:ProgramFiles "Zor"
-$portableDir = "C:\zortest\portable"
+$setup = "C:\zorcratetest\zorcrate-setup.exe"
+$portableZip = "C:\zorcratetest\zorcrate-portable.zip"
+$sample = "C:\zorcratetest\test.7z"
+$userDir = Join-Path $env:LOCALAPPDATA "Programs\Zorcrate"
+$allDir = Join-Path $env:ProgramFiles "Zorcrate"
+$portableDir = "C:\zorcratetest\portable"
 $clsid = "{C143C3F5-18A5-4D9B-A963-EB4DFD72153C}"
-$machineKey = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Zor"
-$userKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Zor"
-$userLink = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Zor.lnk"
-$allLink = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Zor.lnk"
-$handlers = @("HKLM:\Software\Classes\*\shellex\ContextMenuHandlers\Zor",
-              "HKLM:\Software\Classes\Directory\shellex\ContextMenuHandlers\Zor")
-$payload = @("zor.exe", "zor-gui.exe", "zor-shell.dll", "zor-uninstall.exe",
+$machineKey = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Zorcrate"
+$userKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Zorcrate"
+$userLink = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Zorcrate.lnk"
+$allLink = Join-Path $env:ProgramData "Microsoft\Windows\Start Menu\Programs\Zorcrate.lnk"
+$handlers = @("HKLM:\Software\Classes\*\shellex\ContextMenuHandlers\Zorcrate",
+              "HKLM:\Software\Classes\Directory\shellex\ContextMenuHandlers\Zorcrate")
+$payload = @("zorcrate.exe", "zorcrate-gui.exe", "zorcrate-shell.dll", "zorcrate-uninstall.exe",
              "README.md", "LICENSE", "NOTICE", "licenses\unrar-license.txt")
 
 $passed = 0
@@ -88,7 +88,7 @@ function Run($exe, $arguments) {
 # Молчаливая установка — для сценариев, и сценарию нужно знать, чем всё
 # кончилось. Окна у неё нет, своей консоли у оконной программы тоже нет:
 # она пишет в консоль того, кто её запустил. Здесь вывод уводится в файл
-# — это тот же случай, что «zor-setup.exe /silent > файл».
+# — это тот же случай, что «zorcrate-setup.exe /silent > файл».
 #
 # Процесс создаётся напрямую, а не через Start-Process: тот при
 # перенаправленном выводе возвращает объект без кода выхода, и проверка
@@ -228,14 +228,14 @@ foreach ($needed in @($setup, $portableZip, $sample)) {
   }
 }
 if ((RegKeyExists $machineKey) -or (RegKeyExists $userKey)) {
-  Write-Output "Zor уже установлен — проверка отказывается его сносить"
+  Write-Output "Zorcrate уже установлен — проверка отказывается его сносить"
   exit 1
 }
 
 # Чем открывались архивы до установки. Установщик связывает форматы, и
 # после удаления всё обязано вернуться к этому — иначе «отвязать»
 # означало бы просто «стереть», а файл остался бы ничьим.
-Add-Type -Namespace Zor -Name Assoc -MemberDefinition @"
+Add-Type -Namespace Zorcrate -Name Assoc -MemberDefinition @"
 [DllImport("shlwapi.dll", CharSet=CharSet.Unicode)]
 public static extern int AssocQueryStringW(int flags, int str, string assoc,
     string extra, System.Text.StringBuilder result, ref uint size);
@@ -250,12 +250,12 @@ public static string Executable(string ext) {
 $watched = @(".zip", ".7z", ".tar")
 $openedBefore = @{}
 foreach ($ext in $watched) {
-  $openedBefore[$ext] = [Zor.Assoc]::Executable($ext)
+  $openedBefore[$ext] = [Zorcrate.Assoc]::Executable($ext)
 }
 
 $version = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion
-Write-Output "=== установщик Zor $version ==="
-Remove-Item -LiteralPath (Join-Path $env:TEMP "zor-setup.log") -Force `
+Write-Output "=== установщик Zorcrate $version ==="
+Remove-Item -LiteralPath (Join-Path $env:TEMP "zorcrate-setup.log") -Force `
             -ErrorAction SilentlyContinue
 
 try {
@@ -281,15 +281,15 @@ try {
   $code = RunCaptured $setup @("/silent", "/user", "/no-menu") ([ref]$said)
   Check "установка прошла" ($code -eq 0) ("код выхода " + $code)
   Check "молчаливая установка рассказала о себе в консоль" `
-        ($said -match "установка Zor" -and $said -match "готово" -and
+        ($said -match "установка Zorcrate" -and $said -match "готово" -and
          $said -match [regex]::Escape($userDir)) $said.Trim()
 
-  $missing = MissingFiles $userDir ($payload + @("zor-files.txt"))
+  $missing = MissingFiles $userDir ($payload + @("zorcrate-files.txt"))
   Check "все файлы на месте" ($missing.Count -eq 0) ("нет: " + ($missing -join " "))
 
   $listed = @()
-  if (Test-Path -LiteralPath (Join-Path $userDir "zor-files.txt")) {
-    $listed = Get-Content -LiteralPath (Join-Path $userDir "zor-files.txt") `
+  if (Test-Path -LiteralPath (Join-Path $userDir "zorcrate-files.txt")) {
+    $listed = Get-Content -LiteralPath (Join-Path $userDir "zorcrate-files.txt") `
               -Encoding UTF8 | Where-Object { $_ -ne "" }
   }
   $listedMissing = MissingFiles $userDir $listed
@@ -298,7 +298,7 @@ try {
         ("в списке " + $listed.Count + ", не найдено: " + ($listedMissing -join " "))
 
   Check "запись о программе в ветви пользователя" `
-        ((RegValue $userKey "DisplayName") -eq "Zor" -and
+        ((RegValue $userKey "DisplayName") -eq "Zorcrate" -and
          (RegValue $userKey "DisplayVersion") -eq $version -and
          (RegValue $userKey "InstallLocation") -eq $userDir -and
          (RegValue $userKey "NoModify") -eq 1 -and
@@ -308,32 +308,32 @@ try {
 
   Check "удаление прописано своей программой" `
         ((RegValue $userKey "UninstallString") -eq
-            ("`"" + (Join-Path $userDir "zor-uninstall.exe") + "`"") -and
-         (RegValue $userKey "QuietUninstallString") -match "zor-uninstall.exe`" /silent") `
+            ("`"" + (Join-Path $userDir "zorcrate-uninstall.exe") + "`"") -and
+         (RegValue $userKey "QuietUninstallString") -match "zorcrate-uninstall.exe`" /silent") `
         (RegValue $userKey "UninstallString")
 
-  $output = & (Join-Path $userDir "zor.exe") l $sample 2>&1 | Out-String
+  $output = & (Join-Path $userDir "zorcrate.exe") l $sample 2>&1 | Out-String
   Check "поставленная программа работает" `
         ($LASTEXITCODE -eq 0 -and $output.Length -gt 0) $output.Trim()
 
-  $icon = RegDefault "HKCU:\Software\Classes\Zor.zip\DefaultIcon"
+  $icon = RegDefault "HKCU:\Software\Classes\Zorcrate.zip\DefaultIcon"
   Check "значки указывают на поставленную копию" `
-        ($icon -eq ((Join-Path $userDir "zor-gui.exe") + ",-2")) $icon
+        ($icon -eq ((Join-Path $userDir "zorcrate-gui.exe") + ",-2")) $icon
 
   # Ради этого установщик и спрашивает про связь форматов: после
   # установки архивы открываются поставленной копией. Записей в реестре
   # для этого мало — проверяется то, что ответит сама система.
   $notOpened = ""
   foreach ($ext in $watched) {
-    $exe = [Zor.Assoc]::Executable($ext)
-    if ($exe -ne (Join-Path $userDir "zor-gui.exe")) {
+    $exe = [Zorcrate.Assoc]::Executable($ext)
+    if ($exe -ne (Join-Path $userDir "zorcrate-gui.exe")) {
       $notOpened += "$ext : «$exe» "
     }
   }
-  Check "после установки архивы открывает Zor" ($notOpened -eq "") $notOpened
+  Check "после установки архивы открывает Zorcrate" ($notOpened -eq "") $notOpened
 
   Check "ярлык в меню «Пуск» этого пользователя" `
-        ((ShortcutTarget $userLink) -eq (Join-Path $userDir "zor-gui.exe")) `
+        ((ShortcutTarget $userLink) -eq (Join-Path $userDir "zorcrate-gui.exe")) `
         (ShortcutTarget $userLink)
 
   Check "машину установка для себя не тронула" `
@@ -350,7 +350,7 @@ try {
 
   # ----------------------------------------------------------------------
   # Установка поверх уже связанных форматов. Связь хранится в реестре
-  # ссылкой на путь и на номер значка внутри zor-gui.exe, а установка
+  # ссылкой на путь и на номер значка внутри zorcrate-gui.exe, а установка
   # реестра не трогает — значит, у того, кто связал форматы прежним
   # выпуском, записи так и остались бы от него. Поэтому установщик
   # переписывает записи связанных форматов всегда, даже когда отметка
@@ -359,13 +359,13 @@ try {
   # Проверяется обоими концами сразу: .zip связан, и его записи портятся
   # нарочно — их обязаны поправить; .7z развязан, и его обязаны не
   # трогать вовсе.
-  & (Join-Path $userDir "zor.exe") assoc off .7z 2>&1 | Out-Null
-  $zipIcon = "HKCU:\Software\Classes\Zor.zip\DefaultIcon"
-  $zipCommand = "HKCU:\Software\Classes\Zor.zip\shell\open\command"
+  & (Join-Path $userDir "zorcrate.exe") assoc off .7z 2>&1 | Out-Null
+  $zipIcon = "HKCU:\Software\Classes\Zorcrate.zip\DefaultIcon"
+  $zipCommand = "HKCU:\Software\Classes\Zorcrate.zip\shell\open\command"
   Set-ItemProperty -LiteralPath $zipIcon -Name "(default)" `
-                   -Value "C:\нет такого каталога\zor-gui.exe,-99"
+                   -Value "C:\нет такого каталога\zorcrate-gui.exe,-99"
   Set-ItemProperty -LiteralPath $zipCommand -Name "(default)" `
-                   -Value "`"C:\нет такого каталога\zor-gui.exe`" `"%1`""
+                   -Value "`"C:\нет такого каталога\zorcrate-gui.exe`" `"%1`""
 
   $code = Run $setup @("/silent", "/user", "/no-menu", "/no-assoc")
   Check "установка поверх прежней прошла" ($code -eq 0) ("код выхода " + $code)
@@ -373,32 +373,32 @@ try {
   $icon = RegDefault $zipIcon
   $command = RegDefault $zipCommand
   Check "обновление поправило записи связанного формата" `
-        ($icon -eq ((Join-Path $userDir "zor-gui.exe") + ",-2") -and
-         $command -eq ("`"" + (Join-Path $userDir "zor-gui.exe") + "`" `"%1`"")) `
+        ($icon -eq ((Join-Path $userDir "zorcrate-gui.exe") + ",-2") -and
+         $command -eq ("`"" + (Join-Path $userDir "zorcrate-gui.exe") + "`" `"%1`"")) `
         ("значок: " + $icon + ", команда: " + $command)
 
   Check "и не связало того, что связано не было" `
-        (-not (RegKeyExists "HKCU:\Software\Classes\Zor.7z") -and
-         (RegDefault "HKCU:\Software\Classes\.7z") -ne "Zor.7z" -and
-         [Zor.Assoc]::Executable(".7z") -ne (Join-Path $userDir "zor-gui.exe")) `
-        ("чем открывается .7z: «" + [Zor.Assoc]::Executable(".7z") + "»")
+        (-not (RegKeyExists "HKCU:\Software\Classes\Zorcrate.7z") -and
+         (RegDefault "HKCU:\Software\Classes\.7z") -ne "Zorcrate.7z" -and
+         [Zorcrate.Assoc]::Executable(".7z") -ne (Join-Path $userDir "zorcrate-gui.exe")) `
+        ("чем открывается .7z: «" + [Zorcrate.Assoc]::Executable(".7z") + "»")
 
   # Дальше проверяется удаление, и связь должна быть полной: .7z
   # возвращается на место.
-  & (Join-Path $userDir "zor.exe") assoc on .7z 2>&1 | Out-Null
+  & (Join-Path $userDir "zorcrate.exe") assoc on .7z 2>&1 | Out-Null
 
-  $code = Run (Join-Path $userDir "zor-uninstall.exe") @("/silent")
+  $code = Run (Join-Path $userDir "zorcrate-uninstall.exe") @("/silent")
   $gone = WaitUntilGone $userDir
   Check "удаление: каталог снесён" ($code -eq 0 -and $gone) `
         ("код выхода " + $code)
   Check "удаление: запись о программе снята" (-not (RegKeyExists $userKey))
   Check "удаление: ярлык убран" (-not (Test-Path -LiteralPath $userLink))
   Check "удаление: связь расширений снята" `
-        (-not (RegKeyExists "HKCU:\Software\Classes\Zor.zip"))
+        (-not (RegKeyExists "HKCU:\Software\Classes\Zorcrate.zip"))
 
   $notReturned = ""
   foreach ($ext in $watched) {
-    $exe = [Zor.Assoc]::Executable($ext)
+    $exe = [Zorcrate.Assoc]::Executable($ext)
     if ($exe -ne $openedBefore[$ext]) {
       $notReturned += "$ext : «$exe», а было «$($openedBefore[$ext])» "
     }
@@ -412,7 +412,7 @@ try {
   $code = Run $setup @("/silent", "/all", "/menu")
   Check "установка прошла" ($code -eq 0) ("код выхода " + $code)
 
-  $missing = MissingFiles $allDir ($payload + @("zor-files.txt"))
+  $missing = MissingFiles $allDir ($payload + @("zorcrate-files.txt"))
   Check "все файлы в Program Files" ($missing.Count -eq 0) `
         ("нет: " + ($missing -join " "))
 
@@ -427,17 +427,17 @@ try {
     if ((RegDefault $key) -ne $clsid) { $registered = $false }
   }
   Check "команды меню записаны на поставленную библиотеку" `
-        ((RegDefault $server) -eq (Join-Path $allDir "zor-shell.dll") -and
+        ((RegDefault $server) -eq (Join-Path $allDir "zorcrate-shell.dll") -and
          $registered) `
         ("записано: " + (RegDefault $server))
 
   Check "ярлык в общем меню «Пуск»" `
-        ((ShortcutTarget $allLink) -eq (Join-Path $allDir "zor-gui.exe")) `
+        ((ShortcutTarget $allLink) -eq (Join-Path $allDir "zorcrate-gui.exe")) `
         (ShortcutTarget $allLink)
 
-  $icon = RegDefault "HKCU:\Software\Classes\Zor.zip\DefaultIcon"
+  $icon = RegDefault "HKCU:\Software\Classes\Zorcrate.zip\DefaultIcon"
   Check "значки указывают на копию в Program Files" `
-        ($icon -eq ((Join-Path $allDir "zor-gui.exe") + ",-2")) $icon
+        ($icon -eq ((Join-Path $allDir "zorcrate-gui.exe") + ",-2")) $icon
 
   # ----------------------------------------------------------------------
   Write-Output "--- переносимая сборка ---"
@@ -450,14 +450,14 @@ try {
         ($inner.Count -eq 1) ("папок: " + $inner.Count)
 
   $portable = if ($inner.Count -eq 1) { $inner[0].FullName } else { $portableDir }
-  $output = & (Join-Path $portable "zor.exe") t $sample 2>&1 | Out-String
+  $output = & (Join-Path $portable "zorcrate.exe") t $sample 2>&1 | Out-String
   Check "программа из переносимой сборки проверяет архив" `
         ($LASTEXITCODE -eq 0) $output.Trim()
 
   # Содержимое переносимой сборки и поставленного должно быть одним и тем
   # же: груз установщика и переносимый архив собираются из одних файлов.
   $installed = Sha256Map $allDir
-  $installed.Remove("zor-files.txt")
+  $installed.Remove("zorcrate-files.txt")
   Check "переносимая сборка побайтово совпадает с поставленной" `
         (($installed.Count -eq (Sha256Map $portable).Count) -and
          (($installed.Keys | Where-Object {
@@ -467,12 +467,12 @@ try {
   # ----------------------------------------------------------------------
   Write-Output "--- занятая библиотека ---"
   #
-  # zor-shell.dll Проводник загружает внутрь себя, и пока она там,
+  # zorcrate-shell.dll Проводник загружает внутрь себя, и пока она там,
   # система не даёт ни записать в файл, ни удалить его. Проверяется и
   # то и другое: обновление поверх занятой библиотеки обязано её
   # заменить, а удаление — не оставить от программы каталога.
 
-  $dll = Join-Path $allDir "zor-shell.dll"
+  $dll = Join-Path $allDir "zorcrate-shell.dll"
   $fresh = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
   # Библиотека портится дописанным байтом: PE от этого не ломается и
   # по-прежнему загружается, а хеш меняется — и потом видно, переписал
@@ -500,7 +500,7 @@ try {
           else { "хеш " + $now.Substring(0, 16) })
 
   $aside = @(Get-ChildItem -LiteralPath $env:TEMP `
-             -Filter "zor-old-zor-shell.dll*" -ErrorAction SilentlyContinue |
+             -Filter "zorcrate-old-zorcrate-shell.dll*" -ErrorAction SilentlyContinue |
              Where-Object {
                (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash `
                  -eq $tampered })
@@ -518,12 +518,12 @@ try {
   $holder = HoldLibrary $dll
   Check "перед удалением библиотека занята" (FileBusy $dll)
 
-  $code = Run (Join-Path $allDir "zor-uninstall.exe") @("/silent")
-  [void](WaitUntilGone (Join-Path $allDir "zor.exe"))
+  $code = Run (Join-Path $allDir "zorcrate-uninstall.exe") @("/silent")
+  [void](WaitUntilGone (Join-Path $allDir "zorcrate.exe"))
   Check "удаление прошло" ($code -eq 0) ("код выхода " + $code)
 
-  $left = (MissingFiles $allDir @("zor.exe", "zor-gui.exe",
-                                  "zor-uninstall.exe")).Count
+  $left = (MissingFiles $allDir @("zorcrate.exe", "zorcrate-gui.exe",
+                                  "zorcrate-uninstall.exe")).Count
   Check "программы удалены" ($left -eq 3) `
         ("осталось файлов: " + (3 - $left))
 
@@ -543,7 +543,7 @@ try {
   Check "ярлык из общего меню убран" (-not (Test-Path -LiteralPath $allLink))
   $notReturned = ""
   foreach ($ext in $watched) {
-    $exe = [Zor.Assoc]::Executable($ext)
+    $exe = [Zorcrate.Assoc]::Executable($ext)
     if ($exe -ne $openedBefore[$ext]) {
       $notReturned += "$ext : «$exe», а было «$($openedBefore[$ext])» "
     }
@@ -552,18 +552,18 @@ try {
         ($notReturned -eq "") $notReturned
 
   Check "связь расширений снята" `
-        (-not (RegKeyExists "HKCU:\Software\Classes\Zor.zip"))
+        (-not (RegKeyExists "HKCU:\Software\Classes\Zorcrate.zip"))
 } finally {
   # Что бы ни случилось, машина возвращается в прежнее состояние.
   foreach ($process in $holders) { ReleaseLibrary $process }
-  Get-ChildItem -LiteralPath $env:TEMP -Filter "zor-old-*" `
+  Get-ChildItem -LiteralPath $env:TEMP -Filter "zorcrate-old-*" `
                 -ErrorAction SilentlyContinue |
     Remove-Item -Force -ErrorAction SilentlyContinue
 
   $cleaner = $null
-  foreach ($candidate in @((Join-Path $portableDir "zor-$version-x86_64\zor.exe"),
-                           (Join-Path $allDir "zor.exe"),
-                           (Join-Path $userDir "zor.exe"))) {
+  foreach ($candidate in @((Join-Path $portableDir "zorcrate-$version-x86_64\zorcrate.exe"),
+                           (Join-Path $allDir "zorcrate.exe"),
+                           (Join-Path $userDir "zorcrate.exe"))) {
     if (Test-Path -LiteralPath $candidate) { $cleaner = $candidate; break }
   }
   if ($cleaner) {
@@ -582,7 +582,7 @@ try {
   }
 }
 
-$log = Join-Path $env:TEMP "zor-setup.log"
+$log = Join-Path $env:TEMP "zorcrate-setup.log"
 if (Test-Path -LiteralPath $log) {
   Write-Output ""
   Write-Output "журнал установщика:"

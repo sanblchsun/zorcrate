@@ -8,9 +8,9 @@
 Запускать на сборке с санитайзерами, иначе порча памяти останется
 незамеченной:
 
-    cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DZOR_SANITIZERS=ON
+    cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DZORCRATE_SANITIZERS=ON
     cmake --build build-asan -j
-    scripts/fuzz-archive.py build-asan/zor_probe образец.tar --trials 2000
+    scripts/fuzz-archive.py build-asan/zorcrate_probe образец.tar --trials 2000
 """
 
 import argparse
@@ -52,7 +52,7 @@ def mutate(data, rng):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("probe", help="путь к zor_probe")
+    parser.add_argument("probe", help="путь к zorcrate_probe")
     parser.add_argument("sample", help="исходный корректный архив")
     parser.add_argument("--trials", type=int, default=500)
     parser.add_argument("--seed", type=int, default=0)
@@ -63,7 +63,7 @@ def main():
                              "разбор остановится до самого интересного")
     parser.add_argument("--codec", nargs="?", const="", default=None,
                         help="образец — не архив, а поток кодека, и вместо "
-                             "zor_probe передан zor_bzip2_tool или подобное "
+                             "zorcrate_probe передан zorcrate_bzip2_tool или подобное "
                              "средство: вызывается как «средство [режим] "
                              "вход выход». Значением задаётся аргумент "
                              "перед входом, если средство его требует: "

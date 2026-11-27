@@ -11,7 +11,7 @@ Rock Ridge — настоящие имена Unix. Поэтому там, где
 искажены стандартом, сверяется состав по размерам и суммам, а там, где
 имена обязаны сохраняться, — ещё и пути.
 
-    scripts/verify-iso.py build-native/zor_probe
+    scripts/verify-iso.py build-native/zorcrate_probe
 """
 
 import collections

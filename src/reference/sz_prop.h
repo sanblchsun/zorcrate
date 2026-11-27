@@ -1,4 +1,4 @@
-// zor_prop.h — работа с PROPVARIANT, через который 7z.dll отдаёт метаданные.
+// zorcrate_prop.h — работа с PROPVARIANT, через который 7z.dll отдаёт метаданные.
 //
 // Главное правило этого интерфейса: VT_EMPTY — не ошибка, а «свойство для
 // данного формата не определено». Zip не знает о правах POSIX, ISO не хранит
@@ -13,7 +13,7 @@
 #include <string>
 #include <vector>
 
-namespace zor {
+namespace zorcrate {
 
 // RAII-обёртка: PROPVARIANT требует PropVariantClear, иначе утекают BSTR.
 class PropVariant {
@@ -67,4 +67,4 @@ class PropVariant {
   PROPVARIANT v_;
 };
 
-}  // namespace zor
+}  // namespace zorcrate

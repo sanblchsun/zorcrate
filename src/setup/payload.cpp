@@ -4,11 +4,11 @@
 
 #include "platform/win/disk_sink.h"
 #include "platform/win/fs.h"
-#include "zor/archive/path.h"
-#include "zor/format/zip/zip_reader.h"
-#include "zor/io/stream.h"
+#include "zorcrate/archive/path.h"
+#include "zorcrate/format/zip/zip_reader.h"
+#include "zorcrate/io/stream.h"
 
-namespace zor::setup {
+namespace zorcrate::setup {
 namespace {
 
 struct Blob {
@@ -16,7 +16,7 @@ struct Blob {
   size_t size = 0;
 };
 
-// Груз — ресурс RCDATA номер 1, см. zor-setup.rc.in.
+// Груз — ресурс RCDATA номер 1, см. zorcrate-setup.rc.in.
 Result<Blob> FindPayload() {
   HRSRC found = FindResourceW(nullptr, MAKEINTRESOURCEW(1), RT_RCDATA);
   if (found == nullptr) {
@@ -42,7 +42,7 @@ Result<Blob> FindPayload() {
 std::wstring DiskRelative(const std::string& archive_path) {
   const SanitizedPath safe = SanitizeArchivePath(archive_path);
   if (!safe.ok()) return std::wstring();
-  std::wstring relative = zor::win::Utf8ToWide(safe.value);
+  std::wstring relative = zorcrate::win::Utf8ToWide(safe.value);
   for (wchar_t& symbol : relative) {
     if (symbol == L'/') symbol = L'\\';
   }
@@ -59,7 +59,7 @@ bool ReportProgress(void* context, const Entry& entry, uint64_t done,
                     uint64_t total) {
   auto* bridge = static_cast<ProgressBridge*>(context);
   if (bridge == nullptr || bridge->function == nullptr) return true;
-  bridge->name = zor::win::Utf8ToWide(entry.path);
+  bridge->name = zorcrate::win::Utf8ToWide(entry.path);
   return bridge->function(bridge->context, bridge->name, done, total);
 }
 
@@ -72,7 +72,7 @@ Result<uint64_t> PayloadSize() {
   if (!blob.ok()) return blob.status();
 
   MemoryReader source(blob.value().data, blob.value().size);
-  auto archive = zor::zip::Open(&source, OpenOptions());
+  auto archive = zorcrate::zip::Open(&source, OpenOptions());
   if (!archive.ok()) return archive.status();
 
   uint64_t total = 0;
@@ -89,27 +89,27 @@ Result<std::vector<std::wstring>> ExtractPayload(const std::wstring& directory,
   if (!blob.ok()) return blob.status();
 
   MemoryReader source(blob.value().data, blob.value().size);
-  auto archive = zor::zip::Open(&source, OpenOptions());
+  auto archive = zorcrate::zip::Open(&source, OpenOptions());
   if (!archive.ok()) return archive.status();
 
-  zor::win::ExtractToDiskOptions options;
+  zorcrate::win::ExtractToDiskOptions options;
   options.target_directory = directory;
   // Установка поверх прежней — обычное дело: это и есть обновление.
-  options.overwrite = zor::win::OverwritePolicy::kOverwrite;
+  options.overwrite = zorcrate::win::OverwritePolicy::kOverwrite;
   options.restore_timestamps = true;
   options.restore_attributes = false;
 
-  zor::win::DiskSink sink(options);
+  zorcrate::win::DiskSink sink(options);
   ProgressBridge bridge{progress, context, std::wstring()};
   sink.SetProgressReporter(&ReportProgress, &bridge);
 
-  ZOR_RETURN_IF_ERROR(archive.value()->Extract({}, &sink));
+  ZORCRATE_RETURN_IF_ERROR(archive.value()->Extract({}, &sink));
 
   // О неудавшихся файлах распаковка сообщает не отказом, а списком: для
   // обычного архива это верно — десять испорченных файлов из тысячи не
   // причина бросать остальные. Для установки не годится вовсе:
   // поставленный выпуск наполовину хуже честного отказа. Так и
-  // пропадала zor-shell.dll, занятая Проводником, — установщик
+  // пропадала zorcrate-shell.dll, занятая Проводником, — установщик
   // сообщал об успехе, а библиотека оставалась от прежнего выпуска.
   if (!sink.report().errors.empty()) {
     return Fail(Error::kIoWrite,
@@ -126,4 +126,4 @@ Result<std::vector<std::wstring>> ExtractPayload(const std::wstring& directory,
   return written;
 }
 
-}  // namespace zor::setup
+}  // namespace zorcrate::setup

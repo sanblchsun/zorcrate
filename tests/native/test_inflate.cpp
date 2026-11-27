@@ -12,8 +12,8 @@
 #include <string>
 #include <vector>
 
-#include "zor/codec/inflate.h"
-#include "zor/io/stream.h"
+#include "zorcrate/codec/inflate.h"
+#include "zorcrate/io/stream.h"
 
 namespace {
 
@@ -312,24 +312,24 @@ constexpr size_t kDeflate64ExpectedSize = 65836;
 
 // Распаковывает набор байт и возвращает результат вместе со статистикой.
 struct InflateOutcome {
-  zor::Status status;
+  zorcrate::Status status;
   std::vector<uint8_t> data;
-  zor::InflateStats stats;
+  zorcrate::InflateStats stats;
 };
 
 InflateOutcome Run(const uint8_t* packed, size_t packed_size,
-                   zor::DeflateWrapper wrapper,
+                   zorcrate::DeflateWrapper wrapper,
                    uint64_t limit = UINT64_MAX, bool deflate64 = false) {
   InflateOutcome outcome;
-  zor::MemoryReader input(packed, packed_size);
-  zor::MemoryWriter output;
+  zorcrate::MemoryReader input(packed, packed_size);
+  zorcrate::MemoryWriter output;
 
-  zor::InflateOptions options;
+  zorcrate::InflateOptions options;
   options.wrapper = wrapper;
   options.output_limit = limit;
   options.deflate64 = deflate64;
 
-  auto result = zor::Inflate(&input, &output, options);
+  auto result = zorcrate::Inflate(&input, &output, options);
   outcome.status = result.status();
   if (result.ok()) outcome.stats = result.value();
   outcome.data = output.TakeData();
@@ -343,13 +343,13 @@ InflateOutcome RunPulled(const uint8_t* packed, size_t packed_size,
                          size_t chunk, uint64_t limit = UINT64_MAX,
                          bool deflate64 = false) {
   InflateOutcome outcome;
-  zor::MemoryReader input(packed, packed_size);
+  zorcrate::MemoryReader input(packed, packed_size);
 
-  zor::InflateOptions options;
+  zorcrate::InflateOptions options;
   options.output_limit = limit;
   options.deflate64 = deflate64;
 
-  auto reader = zor::InflateReader::Create(&input, options);
+  auto reader = zorcrate::InflateReader::Create(&input, options);
   if (!reader.ok()) {
     outcome.status = reader.status();
     return outcome;
@@ -380,80 +380,80 @@ bool SameBytes(const std::vector<uint8_t>& actual, const uint8_t* expected,
 
 }  // namespace
 
-ZOR_TEST(Inflate_пустой_поток) {
+ZORCRATE_TEST(Inflate_пустой_поток) {
   // Поток из двух байт: признак последнего блока и код конца.
   const auto outcome = Run(kEmptyRaw, sizeof(kEmptyRaw),
-                           zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_EQ(outcome.data.size(), kEmptyRawExpectedSize);
+                           zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_EQ(outcome.data.size(), kEmptyRawExpectedSize);
 }
 
-ZOR_TEST(Inflate_короткая_строка) {
+ZORCRATE_TEST(Inflate_короткая_строка) {
   const auto outcome = Run(kShortRaw, sizeof(kShortRaw),
-                           zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_TRUE(SameBytes(outcome.data, kShortRawExpected,
+                           zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_TRUE(SameBytes(outcome.data, kShortRawExpected,
                             kShortRawExpectedSize));
 }
 
-ZOR_TEST(Inflate_блок_без_сжатия) {
+ZORCRATE_TEST(Inflate_блок_без_сжатия) {
   const auto outcome = Run(kStoredRaw, sizeof(kStoredRaw),
-                           zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_TRUE(SameBytes(outcome.data, kStoredRawExpected,
+                           zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_TRUE(SameBytes(outcome.data, kStoredRawExpected,
                             kStoredRawExpectedSize));
 }
 
-ZOR_TEST(Inflate_ссылка_с_перекрытием) {
+ZORCRATE_TEST(Inflate_ссылка_с_перекрытием) {
   // Дистанция 1 и длина в сотни байт: источник и приёмник пересекаются,
   // копировать можно только порциями по размеру дистанции.
   const auto outcome = Run(kRepeatRaw, sizeof(kRepeatRaw),
-                           zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_EQ(outcome.data.size(), kRepeatRawExpectedSize);
-  ZOR_EXPECT_TRUE(SameBytes(outcome.data, kRepeatRawExpected,
+                           zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_EQ(outcome.data.size(), kRepeatRawExpectedSize);
+  ZORCRATE_EXPECT_TRUE(SameBytes(outcome.data, kRepeatRawExpected,
                             kRepeatRawExpectedSize));
 }
 
-ZOR_TEST(Inflate_оболочка_zlib_проверяет_Adler32) {
+ZORCRATE_TEST(Inflate_оболочка_zlib_проверяет_Adler32) {
   const auto outcome = Run(kZlibWrapped, sizeof(kZlibWrapped),
-                           zor::DeflateWrapper::kZlib);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_TRUE(SameBytes(outcome.data, kZlibWrappedExpected,
+                           zorcrate::DeflateWrapper::kZlib);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_TRUE(SameBytes(outcome.data, kZlibWrappedExpected,
                             kZlibWrappedExpectedSize));
 }
 
-ZOR_TEST(Inflate_оболочка_gzip_проверяет_CRC32) {
+ZORCRATE_TEST(Inflate_оболочка_gzip_проверяет_CRC32) {
   const auto outcome = Run(kGzipWrapped, sizeof(kGzipWrapped),
-                           zor::DeflateWrapper::kGzip);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_TRUE(SameBytes(outcome.data, kGzipWrappedExpected,
+                           zorcrate::DeflateWrapper::kGzip);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_TRUE(SameBytes(outcome.data, kGzipWrappedExpected,
                             kGzipWrappedExpectedSize));
 }
 
-ZOR_TEST(Inflate_испорченная_сумма_zlib_обнаруживается) {
+ZORCRATE_TEST(Inflate_испорченная_сумма_zlib_обнаруживается) {
   std::vector<uint8_t> broken(kZlibWrapped,
                               kZlibWrapped + sizeof(kZlibWrapped));
   // Adler-32 лежит в последних четырёх байтах.
   broken[broken.size() - 1] ^= 0xFF;
 
   const auto outcome = Run(broken.data(), broken.size(),
-                           zor::DeflateWrapper::kZlib);
-  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kCrcMismatch);
+                           zorcrate::DeflateWrapper::kZlib);
+  ZORCRATE_EXPECT_ERROR(outcome.status, zorcrate::Error::kCrcMismatch);
 }
 
-ZOR_TEST(Inflate_испорченная_сумма_gzip_обнаруживается) {
+ZORCRATE_TEST(Inflate_испорченная_сумма_gzip_обнаруживается) {
   std::vector<uint8_t> broken(kGzipWrapped,
                               kGzipWrapped + sizeof(kGzipWrapped));
   // В конце gzip сначала CRC-32, затем размер; портим CRC.
   broken[broken.size() - 8] ^= 0xFF;
 
   const auto outcome = Run(broken.data(), broken.size(),
-                           zor::DeflateWrapper::kGzip);
-  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kCrcMismatch);
+                           zorcrate::DeflateWrapper::kGzip);
+  ZORCRATE_EXPECT_ERROR(outcome.status, zorcrate::Error::kCrcMismatch);
 }
 
-ZOR_TEST(Inflate_сообщает_границу_потока) {
+ZORCRATE_TEST(Inflate_сообщает_границу_потока) {
   // В zip за сжатыми данными сразу идут другие структуры архива, поэтому
   // распаковщик обязан точно сказать, сколько байт он потребил.
   std::vector<uint8_t> with_tail(kShortRaw, kShortRaw + sizeof(kShortRaw));
@@ -461,93 +461,93 @@ ZOR_TEST(Inflate_сообщает_границу_потока) {
   with_tail.insert(with_tail.end(), tail.begin(), tail.end());
 
   const auto outcome = Run(with_tail.data(), with_tail.size(),
-                           zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_TRUE(SameBytes(outcome.data, kShortRawExpected,
+                           zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_TRUE(SameBytes(outcome.data, kShortRawExpected,
                             kShortRawExpectedSize));
 
   // Граница должна указывать точно на конец потока, несмотря на то что
   // внутри биты читаются с опережением на целый шаг.
-  ZOR_EXPECT_EQ(outcome.stats.bytes_in, uint64_t{sizeof(kShortRaw)});
+  ZORCRATE_EXPECT_EQ(outcome.stats.bytes_in, uint64_t{sizeof(kShortRaw)});
 }
 
-ZOR_TEST(Inflate_предел_вывода_останавливает_распаковку) {
+ZORCRATE_TEST(Inflate_предел_вывода_останавливает_распаковку) {
   // Защита от архивов-бомб: распаковка прекращается, не дожидаясь конца
   // потока, если данных оказалось больше заявленного размера.
   const auto outcome = Run(kRepeatRaw, sizeof(kRepeatRaw),
-                           zor::DeflateWrapper::kRaw, 100);
-  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kLimitExceeded);
+                           zorcrate::DeflateWrapper::kRaw, 100);
+  ZORCRATE_EXPECT_ERROR(outcome.status, zorcrate::Error::kLimitExceeded);
 }
 
-ZOR_TEST(Inflate_точный_предел_вывода_проходит) {
+ZORCRATE_TEST(Inflate_точный_предел_вывода_проходит) {
   const auto outcome = Run(kRepeatRaw, sizeof(kRepeatRaw),
-                           zor::DeflateWrapper::kRaw,
+                           zorcrate::DeflateWrapper::kRaw,
                            kRepeatRawExpectedSize);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_EQ(outcome.data.size(), kRepeatRawExpectedSize);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_EQ(outcome.data.size(), kRepeatRawExpectedSize);
 }
 
-ZOR_TEST(Inflate_обрезанный_поток_сообщает_об_обрыве) {
+ZORCRATE_TEST(Inflate_обрезанный_поток_сообщает_об_обрыве) {
   const auto outcome = Run(kRepeatRaw, sizeof(kRepeatRaw) / 2,
-                           zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kUnexpectedEnd);
+                           zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_ERROR(outcome.status, zorcrate::Error::kUnexpectedEnd);
 }
 
-ZOR_TEST(Inflate_недопустимый_тип_блока_отвергается) {
+ZORCRATE_TEST(Inflate_недопустимый_тип_блока_отвергается) {
   // Тип блока 3 стандартом не определён.
   const uint8_t invalid[] = {0x07, 0x00, 0x00, 0x00};
   const auto outcome = Run(invalid, sizeof(invalid),
-                           zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kDataError);
+                           zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_ERROR(outcome.status, zorcrate::Error::kDataError);
 }
 
-ZOR_TEST(Inflate_несогласованная_длина_несжатого_блока_отвергается) {
+ZORCRATE_TEST(Inflate_несогласованная_длина_несжатого_блока_отвергается) {
   // В блоке без сжатия длина записана дважды: прямо и с инверсией всех
   // битов. Несовпадение означает повреждение.
   const uint8_t broken[] = {0x01,              // последний блок, тип 00
                             0x05, 0x00,        // длина 5
                             0x00, 0x00,        // дополнение неверное
                             'a', 'b', 'c', 'd', 'e'};
-  const auto outcome = Run(broken, sizeof(broken), zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kDataError);
+  const auto outcome = Run(broken, sizeof(broken), zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_ERROR(outcome.status, zorcrate::Error::kDataError);
 }
 
-ZOR_TEST(Inflate_корректный_несжатый_блок_читается) {
+ZORCRATE_TEST(Inflate_корректный_несжатый_блок_читается) {
   const uint8_t good[] = {0x01,              // последний блок, тип 00
                           0x05, 0x00,        // длина 5
                           0xFA, 0xFF,        // дополнение: ~5
                           'a', 'b', 'c', 'd', 'e'};
-  const auto outcome = Run(good, sizeof(good), zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_EQ(std::string(outcome.data.begin(), outcome.data.end()),
+  const auto outcome = Run(good, sizeof(good), zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_EQ(std::string(outcome.data.begin(), outcome.data.end()),
                 std::string("abcde"));
 }
 
-ZOR_TEST(Inflate_не_принимает_чужой_заголовок_zlib) {
+ZORCRATE_TEST(Inflate_не_принимает_чужой_заголовок_zlib) {
   const uint8_t not_zlib[] = {0xFF, 0xFF, 0x00, 0x00};
   const auto outcome = Run(not_zlib, sizeof(not_zlib),
-                           zor::DeflateWrapper::kZlib);
-  ZOR_EXPECT_FALSE(outcome.status.ok());
+                           zorcrate::DeflateWrapper::kZlib);
+  ZORCRATE_EXPECT_FALSE(outcome.status.ok());
 }
 
-ZOR_TEST(Inflate_не_принимает_чужой_заголовок_gzip) {
+ZORCRATE_TEST(Inflate_не_принимает_чужой_заголовок_gzip) {
   const uint8_t not_gzip[] = {0x00, 0x00, 0x08, 0x00, 0x00,
                               0x00, 0x00, 0x00, 0x00, 0x00};
   const auto outcome = Run(not_gzip, sizeof(not_gzip),
-                           zor::DeflateWrapper::kGzip);
-  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kBadFormat);
+                           zorcrate::DeflateWrapper::kGzip);
+  ZORCRATE_EXPECT_ERROR(outcome.status, zorcrate::Error::kBadFormat);
 }
 
-ZOR_TEST(Inflate_пустой_вход_сообщает_об_обрыве) {
-  const auto outcome = Run(nullptr, 0, zor::DeflateWrapper::kRaw);
-  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kUnexpectedEnd);
+ZORCRATE_TEST(Inflate_пустой_вход_сообщает_об_обрыве) {
+  const auto outcome = Run(nullptr, 0, zorcrate::DeflateWrapper::kRaw);
+  ZORCRATE_EXPECT_ERROR(outcome.status, zorcrate::Error::kUnexpectedEnd);
 }
 
 // --------------------------------------------------------------------------
 // Вытягивающее чтение
 // --------------------------------------------------------------------------
 
-ZOR_TEST(InflateReader_совпадает_с_толкающим_путём) {
+ZORCRATE_TEST(InflateReader_совпадает_с_толкающим_путём) {
   // Размер порции меняется от одного байта до заведомо большего, чем весь
   // поток: внутреннее состояние распаковщика обязано переживать остановку
   // в любом месте — посреди блока, посреди совпадения, на границе блоков.
@@ -565,37 +565,37 @@ ZOR_TEST(InflateReader_совпадает_с_толкающим_путём) {
 
   for (const Sample& sample : samples) {
     const auto pushed = Run(sample.data, sample.size,
-                            zor::DeflateWrapper::kRaw);
-    ZOR_EXPECT_OK(pushed.status);
+                            zorcrate::DeflateWrapper::kRaw);
+    ZORCRATE_EXPECT_OK(pushed.status);
     for (size_t chunk : {size_t{1}, size_t{2}, size_t{7}, size_t{1000},
                          size_t{1 << 20}}) {
       const auto pulled = RunPulled(sample.data, sample.size, chunk);
-      ZOR_EXPECT_OK(pulled.status);
-      ZOR_EXPECT_TRUE(pulled.data == pushed.data);
+      ZORCRATE_EXPECT_OK(pulled.status);
+      ZORCRATE_EXPECT_TRUE(pulled.data == pushed.data);
     }
   }
 }
 
-ZOR_TEST(InflateReader_предел_вывода_соблюдается) {
+ZORCRATE_TEST(InflateReader_предел_вывода_соблюдается) {
   const auto pulled = RunPulled(kStoredRaw, sizeof(kStoredRaw), 16, 10);
-  ZOR_EXPECT_ERROR(pulled.status, zor::Error::kLimitExceeded);
+  ZORCRATE_EXPECT_ERROR(pulled.status, zorcrate::Error::kLimitExceeded);
 }
 
-ZOR_TEST(InflateReader_обрыв_потока_сообщается) {
+ZORCRATE_TEST(InflateReader_обрыв_потока_сообщается) {
   const auto pulled = RunPulled(kShortRaw, sizeof(kShortRaw) - 4, 8);
-  ZOR_EXPECT_FALSE(pulled.status.ok());
+  ZORCRATE_EXPECT_FALSE(pulled.status.ok());
 }
 
-ZOR_TEST(InflateReader_оболочки_не_поддерживает) {
+ZORCRATE_TEST(InflateReader_оболочки_не_поддерживает) {
   // Оболочку zlib или gzip вытягивающее чтение не берёт: проверить сумму в
   // конце может только тот, кто дочитал поток, а здесь это не обязано
   // произойти. Отказ должен быть внятным, а не молчаливым пропуском
   // проверки.
-  zor::MemoryReader input(kShortRaw, sizeof(kShortRaw));
-  zor::InflateOptions options;
-  options.wrapper = zor::DeflateWrapper::kZlib;
-  auto reader = zor::InflateReader::Create(&input, options);
-  ZOR_EXPECT_ERROR(reader.status(), zor::Error::kUnsupported);
+  zorcrate::MemoryReader input(kShortRaw, sizeof(kShortRaw));
+  zorcrate::InflateOptions options;
+  options.wrapper = zorcrate::DeflateWrapper::kZlib;
+  auto reader = zorcrate::InflateReader::Create(&input, options);
+  ZORCRATE_EXPECT_ERROR(reader.status(), zorcrate::Error::kUnsupported);
 }
 
 // --------------------------------------------------------------------------
@@ -620,41 +620,41 @@ std::vector<uint8_t> Deflate64Expected() {
 
 }  // namespace
 
-ZOR_TEST(Deflate64_далёкие_ссылки_и_длинные_совпадения) {
+ZORCRATE_TEST(Deflate64_далёкие_ссылки_и_длинные_совпадения) {
   const auto outcome = Run(kDeflate64, sizeof(kDeflate64),
-                           zor::DeflateWrapper::kRaw, UINT64_MAX, true);
-  ZOR_EXPECT_OK(outcome.status);
-  ZOR_EXPECT_EQ(outcome.data.size(), kDeflate64ExpectedSize);
-  ZOR_EXPECT_TRUE(outcome.data == Deflate64Expected());
+                           zorcrate::DeflateWrapper::kRaw, UINT64_MAX, true);
+  ZORCRATE_EXPECT_OK(outcome.status);
+  ZORCRATE_EXPECT_EQ(outcome.data.size(), kDeflate64ExpectedSize);
+  ZORCRATE_EXPECT_TRUE(outcome.data == Deflate64Expected());
 }
 
-ZOR_TEST(Deflate64_вытягивающее_чтение_совпадает) {
+ZORCRATE_TEST(Deflate64_вытягивающее_чтение_совпадает) {
   const auto expected = Deflate64Expected();
   for (size_t chunk : {size_t{1}, size_t{5}, size_t{4096}, size_t{1 << 20}}) {
     const auto pulled = RunPulled(kDeflate64, sizeof(kDeflate64), chunk,
                                   UINT64_MAX, true);
-    ZOR_EXPECT_OK(pulled.status);
-    ZOR_EXPECT_TRUE(pulled.data == expected);
+    ZORCRATE_EXPECT_OK(pulled.status);
+    ZORCRATE_EXPECT_TRUE(pulled.data == expected);
   }
 }
 
-ZOR_TEST(Deflate64_поток_не_принимается_обычным_deflate) {
+ZORCRATE_TEST(Deflate64_поток_не_принимается_обычным_deflate) {
   // Код расстояния 31 в обычном deflate недопустим, и принять его значило
   // бы прочитать чужую память за началом окна.
   const auto outcome = Run(kDeflate64, sizeof(kDeflate64),
-                           zor::DeflateWrapper::kRaw, UINT64_MAX, false);
-  ZOR_EXPECT_ERROR(outcome.status, zor::Error::kDataError);
+                           zorcrate::DeflateWrapper::kRaw, UINT64_MAX, false);
+  ZORCRATE_EXPECT_ERROR(outcome.status, zorcrate::Error::kDataError);
 }
 
-ZOR_TEST(Deflate64_блок_без_сжатия_читается_одинаково) {
+ZORCRATE_TEST(Deflate64_блок_без_сжатия_читается_одинаково) {
   // Deflate64 — не надстройка над deflate, а другой вариант: код длины 285
   // означает в нём не 258 байт, а число в следующих битах, поэтому один и
   // тот же сжатый поток в двух режимах даёт разное. Совпадать обязано то,
   // что от кодов не зависит, — блоки без сжатия.
   const auto plain = Run(kStoredRaw, sizeof(kStoredRaw),
-                         zor::DeflateWrapper::kRaw);
+                         zorcrate::DeflateWrapper::kRaw);
   const auto wide = Run(kStoredRaw, sizeof(kStoredRaw),
-                        zor::DeflateWrapper::kRaw, UINT64_MAX, true);
-  ZOR_EXPECT_OK(wide.status);
-  ZOR_EXPECT_TRUE(wide.data == plain.data);
+                        zorcrate::DeflateWrapper::kRaw, UINT64_MAX, true);
+  ZORCRATE_EXPECT_OK(wide.status);
+  ZORCRATE_EXPECT_TRUE(wide.data == plain.data);
 }

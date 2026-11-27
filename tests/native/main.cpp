@@ -2,7 +2,7 @@
 
 #include <cstdio>
 
-namespace zor_test {
+namespace zorcrate_test {
 
 std::vector<TestCase>& Registry() {
   static std::vector<TestCase> cases;
@@ -16,15 +16,15 @@ void ReportFailure(const char* file, int line, const std::string& message) {
   ++g_failures;
 }
 
-}  // namespace zor_test
+}  // namespace zorcrate_test
 
 int main() {
   int failed_cases = 0;
 
-  for (const auto& test : zor_test::Registry()) {
-    const int before = zor_test::g_failures;
+  for (const auto& test : zorcrate_test::Registry()) {
+    const int before = zorcrate_test::g_failures;
     test.body();
-    if (zor_test::g_failures != before) {
+    if (zorcrate_test::g_failures != before) {
       ++failed_cases;
       std::printf("  ПРОВАЛ  %s\n", test.name);
     } else {
@@ -33,6 +33,6 @@ int main() {
   }
 
   std::printf("\nТестов: %zu, провалено: %d, проверок не прошло: %d\n",
-              zor_test::Registry().size(), failed_cases, zor_test::g_failures);
+              zorcrate_test::Registry().size(), failed_cases, zorcrate_test::g_failures);
   return failed_cases == 0 ? 0 : 1;
 }

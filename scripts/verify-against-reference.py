@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Сверяет разбор архивов ядром Zor с эталонным архиватором.
+"""Сверяет разбор архивов ядром Zorcrate с эталонным архиватором.
 
 Проверяется не только список файлов, но и CRC каждого распакованного файла:
 совпадение имён ничего не говорит о правильности распаковки данных.
 
 Эталон выбирается по расширению: tar для tar-архивов, unzip для zip.
 
-    scripts/verify-against-reference.py build-native/zor_probe архив.zip ...
+    scripts/verify-against-reference.py build-native/zorcrate_probe архив.zip ...
 """
 
 import os

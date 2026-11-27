@@ -9,7 +9,7 @@
 получить настоящий CAB нет. Сценарий для этого:
 tests/windows/make-cab-samples.ps1
 
-    scripts/verify-cab.py build-native/zor_probe архив.cab ...
+    scripts/verify-cab.py build-native/zorcrate_probe архив.cab ...
 """
 
 import os

@@ -1,5 +1,5 @@
 // lzma_tool.cpp — средство разработки: распаковывает поток LZMA или LZMA2
-// ядром Zor. Нужно для сверки с эталонной реализацией.
+// ядром Zorcrate. Нужно для сверки с эталонной реализацией.
 //
 //   lzma_tool alone <вход.lzma> <выход>     формат «lzma alone»
 //   lzma_tool raw <свойства.hex> <размер> <вход> <выход>
@@ -13,9 +13,9 @@
 #include <string>
 #include <vector>
 
-#include "zor/codec/lzma.h"
-#include "zor/io/file_stream.h"
-#include "zor/io/stream.h"
+#include "zorcrate/codec/lzma.h"
+#include "zorcrate/io/file_stream.h"
+#include "zorcrate/io/stream.h"
 
 namespace {
 
@@ -33,15 +33,15 @@ std::vector<uint8_t> ParseHex(const std::string& text) {
   return bytes;
 }
 
-int Decode(zor::Reader* source, zor::LzmaDecoder::Variant variant,
+int Decode(zorcrate::Reader* source, zorcrate::LzmaDecoder::Variant variant,
            const std::vector<uint8_t>& properties, uint64_t size,
            const char* output_path) {
-  auto decoder = zor::LzmaDecoder::Create(source, variant, properties.data(),
+  auto decoder = zorcrate::LzmaDecoder::Create(source, variant, properties.data(),
                                           properties.size(), size,
                                           1ull << 32);
   if (!decoder.ok()) return Fail(decoder.status().message());
 
-  auto output = zor::CreateStdioFileWriter(output_path);
+  auto output = zorcrate::CreateStdioFileWriter(output_path);
   if (!output.ok()) return Fail(output.status().message());
 
   std::vector<uint8_t> buffer(256 * 1024);
@@ -50,7 +50,7 @@ int Decode(zor::Reader* source, zor::LzmaDecoder::Variant variant,
     auto got = decoder.value()->Read(buffer.data(), buffer.size());
     if (!got.ok()) return Fail(got.status().message());
     if (got.value() == 0) break;
-    const zor::Status put = output.value()->Write(buffer.data(), got.value());
+    const zorcrate::Status put = output.value()->Write(buffer.data(), got.value());
     if (!put.ok()) return Fail(put.message());
     written += got.value();
   }
@@ -79,7 +79,7 @@ int main(int argc, char** argv) {
   if (mode == "alone") {
     if (argc != 4) return Fail("нужны вход и выход");
 
-    auto source = zor::OpenStdioFileReader(argv[2]);
+    auto source = zorcrate::OpenStdioFileReader(argv[2]);
     if (!source.ok()) return Fail(source.status().message());
 
     // Заголовок «lzma alone»: пять байт свойств и восемь байт размера.
@@ -94,7 +94,7 @@ int main(int argc, char** argv) {
     if (size == UINT64_MAX) return Fail("размер не задан в заголовке");
 
     std::vector<uint8_t> properties(header, header + 5);
-    return Decode(source.value().get(), zor::LzmaDecoder::Variant::kLzma,
+    return Decode(source.value().get(), zorcrate::LzmaDecoder::Variant::kLzma,
                   properties, size, argv[3]);
   }
 
@@ -104,11 +104,11 @@ int main(int argc, char** argv) {
     const std::vector<uint8_t> properties = ParseHex(argv[2]);
     const uint64_t size = std::strtoull(argv[3], nullptr, 10);
 
-    auto source = zor::OpenStdioFileReader(argv[4]);
+    auto source = zorcrate::OpenStdioFileReader(argv[4]);
     if (!source.ok()) return Fail(source.status().message());
 
-    const auto variant = mode == "raw" ? zor::LzmaDecoder::Variant::kLzma
-                                       : zor::LzmaDecoder::Variant::kLzma2;
+    const auto variant = mode == "raw" ? zorcrate::LzmaDecoder::Variant::kLzma
+                                       : zorcrate::LzmaDecoder::Variant::kLzma2;
     return Decode(source.value().get(), variant, properties, size, argv[5]);
   }
 

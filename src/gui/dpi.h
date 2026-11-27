@@ -17,7 +17,7 @@
 
 #include <windows.h>
 
-namespace zor::gui {
+namespace zorcrate::gui {
 
 // Масштаб, в котором заданы все размеры в коде.
 inline constexpr int kBaseDpi = 96;
@@ -32,4 +32,4 @@ inline int Scale(int value, int dpi) { return MulDiv(value, dpi, kBaseDpi); }
 // подписывает свои окна. Освобождать через DeleteObject.
 HFONT CreateInterfaceFont(int dpi);
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

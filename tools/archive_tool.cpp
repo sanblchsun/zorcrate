@@ -1,4 +1,4 @@
-// archive_tool.cpp — средство разработки: создаёт архив ядром Zor.
+// archive_tool.cpp — средство разработки: создаёт архив ядром Zorcrate.
 //
 //   archive_tool <архив.zip|архив.7z> [параметры] <путь...>
 //
@@ -19,11 +19,11 @@
 #include <memory>
 #include <vector>
 
-#include "zor/format/sevenzip/sevenzip_writer.h"
-#include "zor/format/tar/tar_writer.h"
-#include "zor/format/zip/zip_writer.h"
-#include "zor/codec/deflate.h"
-#include "zor/io/file_stream.h"
+#include "zorcrate/format/sevenzip/sevenzip_writer.h"
+#include "zorcrate/format/tar/tar_writer.h"
+#include "zorcrate/format/zip/zip_writer.h"
+#include "zorcrate/codec/deflate.h"
+#include "zorcrate/io/file_stream.h"
 
 namespace {
 
@@ -80,10 +80,10 @@ void Collect(const std::string& disk_path, const std::string& archive_path,
   }
 }
 
-zor::Timestamp TimestampOf(const struct stat& info) {
-  zor::Timestamp stamp;
+zorcrate::Timestamp TimestampOf(const struct stat& info) {
+  zorcrate::Timestamp stamp;
   stamp.unix_seconds = info.st_mtime;
-  stamp.precision = zor::Timestamp::Precision::kSecond;
+  stamp.precision = zorcrate::Timestamp::Precision::kSecond;
   return stamp;
 }
 
@@ -100,8 +100,8 @@ int main(int argc, char** argv) {
   }
 
   const std::string archive_path = argv[1];
-  zor::zip::WriteOptions zip_options;
-  zor::sevenzip::WriteOptions seven_options;
+  zorcrate::zip::WriteOptions zip_options;
+  zorcrate::sevenzip::WriteOptions seven_options;
   std::vector<std::string> inputs;
 
   const auto ends_with = [&archive_path](const std::string& suffix) {
@@ -131,15 +131,15 @@ int main(int argc, char** argv) {
       seven_options.compress_header = false;
     } else if (argument == "--aes" && i + 1 < argc) {
       const int bits = std::atoi(argv[++i]);
-      zip_options.aes_strength = bits == 128  ? zor::zip::AesStrength::kAes128
-                                 : bits == 192 ? zor::zip::AesStrength::kAes192
-                                               : zor::zip::AesStrength::kAes256;
+      zip_options.aes_strength = bits == 128  ? zorcrate::zip::AesStrength::kAes128
+                                 : bits == 192 ? zorcrate::zip::AesStrength::kAes192
+                                               : zorcrate::zip::AesStrength::kAes256;
     } else {
       inputs.push_back(argument);
     }
   }
 
-  auto output = zor::CreateStdioSeekableWriter(archive_path);
+  auto output = zorcrate::CreateStdioSeekableWriter(archive_path);
   if (!output.ok()) {
     std::fprintf(stderr, "ошибка: %s\n", output.status().message().c_str());
     return 1;
@@ -147,26 +147,26 @@ int main(int argc, char** argv) {
 
   // tar пишется строго вперёд, поэтому для tar.gz между ним и файлом
   // ставится сжимающий поток — без временного файла.
-  std::unique_ptr<zor::DeflatingWriter> gzip;
-  zor::Writer* sink = output.value().get();
+  std::unique_ptr<zorcrate::DeflatingWriter> gzip;
+  zorcrate::Writer* sink = output.value().get();
   if (make_tgz) {
-    zor::DeflateOptions gzip_options;
+    zorcrate::DeflateOptions gzip_options;
     gzip_options.level = zip_options.level;
-    gzip_options.wrapper = zor::DeflateWrapper::kGzip;
-    gzip = std::make_unique<zor::DeflatingWriter>(sink, gzip_options);
+    gzip_options.wrapper = zorcrate::DeflateWrapper::kGzip;
+    gzip = std::make_unique<zorcrate::DeflatingWriter>(sink, gzip_options);
     sink = gzip.get();
   }
 
-  zor::ArchiveWriterPtr writer;
+  zorcrate::ArchiveWriterPtr writer;
   if (make_tar) {
-    auto created = zor::tar::Create(sink, zor::tar::WriteOptions());
+    auto created = zorcrate::tar::Create(sink, zorcrate::tar::WriteOptions());
     if (!created.ok()) {
       std::fprintf(stderr, "ошибка: %s\n", created.status().message().c_str());
       return 1;
     }
     writer = std::move(created.value());
   } else if (make_seven) {
-    auto created = zor::sevenzip::SevenZipWriter::Create(output.value().get(),
+    auto created = zorcrate::sevenzip::SevenZipWriter::Create(output.value().get(),
                                                          seven_options);
     if (!created.ok()) {
       std::fprintf(stderr, "ошибка: %s\n", created.status().message().c_str());
@@ -174,7 +174,7 @@ int main(int argc, char** argv) {
     }
     writer = std::move(created.value());
   } else {
-    auto created = zor::zip::ZipWriter::Create(output.value().get(),
+    auto created = zorcrate::zip::ZipWriter::Create(output.value().get(),
                                                zip_options);
     if (!created.ok()) {
       std::fprintf(stderr, "ошибка: %s\n", created.status().message().c_str());
@@ -196,7 +196,7 @@ int main(int argc, char** argv) {
   }
 
   for (const Item& item : items) {
-    zor::EntryRequest request;
+    zorcrate::EntryRequest request;
     request.path = item.archive_path;
 
     struct stat info = {};
@@ -210,10 +210,10 @@ int main(int argc, char** argv) {
       }
     }
 
-    zor::Status status = zor::Status::Ok();
+    zorcrate::Status status = zorcrate::Status::Ok();
 
     if (item.is_directory) {
-      request.kind = zor::EntryKind::kDirectory;
+      request.kind = zorcrate::EntryKind::kDirectory;
       status = writer->AddDirectory(request);
     } else if (item.is_symlink) {
       std::string target(1024, '\0');
@@ -227,7 +227,7 @@ int main(int argc, char** argv) {
       target.resize(static_cast<size_t>(length));
       status = writer->AddSymlink(request, target);
     } else {
-      auto content = zor::OpenStdioFileReader(item.disk_path);
+      auto content = zorcrate::OpenStdioFileReader(item.disk_path);
       if (!content.ok()) {
         std::fprintf(stderr, "не открыт файл %s: %s\n",
                      item.disk_path.c_str(),
@@ -244,7 +244,7 @@ int main(int argc, char** argv) {
     }
   }
 
-  const zor::Status status = writer->Finish();
+  const zorcrate::Status status = writer->Finish();
   if (!status.ok()) {
     std::fprintf(stderr, "ошибка завершения: %s\n", status.message().c_str());
     return 1;
@@ -253,7 +253,7 @@ int main(int argc, char** argv) {
   // Сжимающий поток закрывается после архива: в его концовке лежат
   // контрольная сумма и размер.
   if (gzip != nullptr) {
-    const zor::Status closed = gzip->Finish();
+    const zorcrate::Status closed = gzip->Finish();
     if (!closed.ok()) {
       std::fprintf(stderr, "ошибка сжатия: %s\n", closed.message().c_str());
       return 1;

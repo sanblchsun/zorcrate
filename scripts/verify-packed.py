@@ -15,7 +15,7 @@
   * посторонние данные после сжатого потока;
   * подмена расширения: .tar.gz без tar внутри и .gz с tar внутри.
 
-    scripts/verify-packed.py build-native/zor_probe
+    scripts/verify-packed.py build-native/zorcrate_probe
 """
 
 import bz2
@@ -36,7 +36,7 @@ def random_bytes(generator, size):
 
 def text_blob(generator, size):
     """Текст, похожий на настоящий: сжимается, но не до нуля."""
-    words = ["архив", "zor", "поток", "данные", "сжатие", "проверка"]
+    words = ["архив", "zorcrate", "поток", "данные", "сжатие", "проверка"]
     out = []
     length = 0
     while length < size:
@@ -136,7 +136,7 @@ def cases():
     # tar внутри: показывается содержимым.
     entries = [("src/a.txt", text_blob(generator, 1000)),
                ("src/вложено/b.bin", random_bytes(generator, 3000)),
-               ("README", b"zor\n")]
+               ("README", b"zorcrate\n")]
     tar = make_tar(entries)
     result.append(("исходники.tar.gz", gzip_bytes(tar, "исходники.tar"),
                    entries))
@@ -187,7 +187,7 @@ def main():
         sys.exit(__doc__)
     tool = sys.argv[1]
     if not os.path.exists(tool):
-        sys.exit(f"нет {tool}: соберите build-native --target zor_probe")
+        sys.exit(f"нет {tool}: соберите build-native --target zorcrate_probe")
 
     checked = 0
     failed = 0

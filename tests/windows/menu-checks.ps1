@@ -1,26 +1,26 @@
-﻿# Проверяет команды Zor в контекстном меню Проводника.
+﻿# Проверяет команды Zorcrate в контекстном меню Проводника.
 #
 # Отдельно от остальных наборов потому, что пишет в ветвь реестра всей
 # машины и требует прав администратора. Исходное состояние запоминается и
 # возвращается при любом исходе.
 #
-#   scripts/windows/vm.sh put build-win/zor-shell.dll C:/zortest/zor-shell.dll
-#   scripts/windows/vm.sh put build-win/zor_shell_menu.exe \
-#                            C:/zortest/zor_shell_menu.exe
+#   scripts/windows/vm.sh put build-win/zorcrate-shell.dll C:/zorcratetest/zorcrate-shell.dll
+#   scripts/windows/vm.sh put build-win/zorcrate_shell_menu.exe \
+#                            C:/zorcratetest/zorcrate_shell_menu.exe
 #   scripts/windows/vm.sh script tests/windows/menu-checks.ps1
 #
-# Меню собирается не глазами, а zor_shell_menu — он запрашивает его у
+# Меню собирается не глазами, а zorcrate_shell_menu — он запрашивает его у
 # оболочки теми же вызовами, что и Проводник, но в своём процессе.
 # Поэтому библиотека после проверки не остаётся занятой.
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$zor = "C:\zortest\zor.exe"
-$gui = "C:\zortest\zor-gui.exe"
-$dll = "C:\zortest\zor-shell.dll"
-$tool = "C:\zortest\zor_shell_menu.exe"
+$zorcrate = "C:\zorcratetest\zorcrate.exe"
+$gui = "C:\zorcratetest\zorcrate-gui.exe"
+$dll = "C:\zorcratetest\zorcrate-shell.dll"
+$tool = "C:\zorcratetest\zorcrate_shell_menu.exe"
 $clsid = "{C143C3F5-18A5-4D9B-A963-EB4DFD72153C}"
-$work = "C:\zortest\menu-проба"
+$work = "C:\zorcratetest\menu-проба"
 
 $passed = 0
 $failed = 0
@@ -58,14 +58,14 @@ function RegKeyExists($path) {
   return (Get-Item -LiteralPath $path -ErrorAction SilentlyContinue) -ne $null
 }
 
-# Пункты вложенного меню «Zor» для указанного пути. Пустой список — пункта
+# Пункты вложенного меню «Zorcrate» для указанного пути. Пустой список — пункта
 # в меню нет.
-function ZorItems($path) {
+function ZorcrateItems($path) {
   $lines = & $tool $path 2>&1
   $items = @()
   $inside = $false
   foreach ($line in $lines) {
-    if ($line -eq "Zor") { $inside = $true; continue }
+    if ($line -eq "Zorcrate") { $inside = $true; continue }
     if ($inside) {
       if ($line -match "^  (\S.*)$") { $items += $Matches[1] } else { break }
     }
@@ -121,7 +121,7 @@ $wasRegistered = RegKeyExists "HKLM:\Software\Classes\CLSID\$clsid\InprocServer3
 Write-Output ("было установлено: " + $(if ($wasRegistered) { "да" } else { "нет" }))
 
 try {
-  $text = & $zor menu on 2>&1 | Out-String
+  $text = & $zorcrate menu on 2>&1 | Out-String
   Check "установка прошла" ($LASTEXITCODE -eq 0) $text.Trim()
 
   $server = "HKLM:\Software\Classes\CLSID\$clsid\InprocServer32"
@@ -130,8 +130,8 @@ try {
          (RegValue $server "ThreadingModel") -eq "Apartment") `
         ("записано: " + (RegDefault $server))
 
-  $hosts = @("HKLM:\Software\Classes\*\shellex\ContextMenuHandlers\Zor",
-             "HKLM:\Software\Classes\Directory\shellex\ContextMenuHandlers\Zor")
+  $hosts = @("HKLM:\Software\Classes\*\shellex\ContextMenuHandlers\Zorcrate",
+             "HKLM:\Software\Classes\Directory\shellex\ContextMenuHandlers\Zorcrate")
   $registered = $true
   foreach ($key in $hosts) {
     if ((RegDefault $key) -ne $clsid) { $registered = $false }
@@ -141,11 +141,11 @@ try {
   # Подготовка: свой каталог, чтобы ничего постороннего не трогать.
   Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -Path $work -ItemType Directory -Force | Out-Null
-  Copy-Item -Path "C:\zortest\test.7z" -Destination "$work\test.7z"
+  Copy-Item -Path "C:\zorcratetest\test.7z" -Destination "$work\test.7z"
   Set-Content -Path "$work\записка.txt" -Value "проба" -Encoding UTF8
 
-  $items = ZorItems "$work\test.7z"
-  $expected = @("Открыть в Zor", "Извлечь сюда", "Извлечь в «test»",
+  $items = ZorcrateItems "$work\test.7z"
+  $expected = @("Открыть в Zorcrate", "Извлечь сюда", "Извлечь в «test»",
                 "Извлечь в папку...", "Проверить целостность",
                 "Добавить в архив...", "Добавить в «test.zip»")
   Check "у архива семь команд, с именем архива в подписях" `
@@ -154,12 +154,12 @@ try {
 
   # У обычного файла распаковывать нечего, и команд распаковки быть не
   # должно: пункт, который сделает не то, хуже отсутствующего.
-  $items = ZorItems "$work\записка.txt"
+  $items = ZorcrateItems "$work\записка.txt"
   Check "у обычного файла только добавление в архив" `
         ($items.Count -eq 2 -and $items[0] -eq "Добавить в архив...") `
         ("получено: " + ($items -join " | "))
 
-  $items = ZorItems $work
+  $items = ZorcrateItems $work
   Check "у папки только добавление в архив" `
         ($items.Count -eq 2 -and $items[1] -eq "Добавить в «menu-проба.zip»") `
         ("получено: " + ($items -join " | "))
@@ -168,7 +168,7 @@ try {
   # Сверяется с распаковкой консольной программой: совпасть должны и
   # имена, и содержимое.
   New-Item -Path "$work\эталон" -ItemType Directory -Force | Out-Null
-  & $zor x "$work\test.7z" -o "$work\эталон" --overwrite | Out-Null
+  & $zorcrate x "$work\test.7z" -o "$work\эталон" --overwrite | Out-Null
   New-Item -Path "$work\сюда" -ItemType Directory -Force | Out-Null
   Copy-Item -Path "$work\test.7z" -Destination "$work\сюда\test.7z"
   $done = RunAction @("--extract-here", "$work\сюда\test.7z")
@@ -179,12 +179,12 @@ try {
 
   $done = RunAction @("--add-zip", "$work\записка.txt")
   $made = "$work\записка.zip"
-  $listed = if (Test-Path $made) { & $zor l $made 2>&1 | Out-String } else { "" }
+  $listed = if (Test-Path $made) { & $zorcrate l $made 2>&1 | Out-String } else { "" }
   Check "«Добавить в «записка.zip»» создаёт этот самый архив" `
         ($done -and (Test-Path $made) -and $listed -match "записка.txt") `
         "ожидался $made"
 
-  $text = & $zor menu off 2>&1 | Out-String
+  $text = & $zorcrate menu off 2>&1 | Out-String
   Check "снятие прошло" ($LASTEXITCODE -eq 0) $text.Trim()
 
   $left = ""
@@ -194,13 +194,13 @@ try {
   }
   Check "после снятия не осталось записей" ($left -eq "") $left
 
-  Check "и пункта в меню больше нет" ((ZorItems "$work\test.7z").Count -eq 0)
+  Check "и пункта в меню больше нет" ((ZorcrateItems "$work\test.7z").Count -eq 0)
 } finally {
   Remove-Item -Path $work -Recurse -Force -ErrorAction SilentlyContinue
   if ($wasRegistered) {
-    & $zor menu on | Out-Null
+    & $zorcrate menu on | Out-Null
   } else {
-    & $zor menu off | Out-Null
+    & $zorcrate menu off | Out-Null
   }
 }
 

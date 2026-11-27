@@ -12,9 +12,9 @@
 #include <cstdint>
 #include <string>
 
-#include "zor/zor_status.h"
+#include "zorcrate/zorcrate_status.h"
 
-namespace zor::win {
+namespace zorcrate::win {
 
 // Записывает строку, создавая раздел. name == nullptr — значение по
 // умолчанию раздела. Без указания ветви пишется в ветвь текущего
@@ -56,4 +56,4 @@ void RegDeleteEmptyKey(const std::wstring& subkey);
 // появятся лишь после его перезапуска.
 void NotifyShellOfRegistryChange();
 
-}  // namespace zor::win
+}  // namespace zorcrate::win

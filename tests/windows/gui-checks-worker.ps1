@@ -13,10 +13,10 @@ $ErrorActionPreference = "Continue"
 # как набор знаков из другой кодировки.
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$root = "C:\zortest\pwd"
+$root = "C:\zorcratetest\pwd"
 $log = "$root\gui.log"
-$zor = "C:\zortest\zor.exe"
-$gui = "C:\zortest\zor-gui.exe"
+$zorcrate = "C:\zorcratetest\zorcrate.exe"
+$gui = "C:\zorcratetest\zorcrate-gui.exe"
 
 $passed = 0
 $failed = 0
@@ -59,7 +59,7 @@ Add-Type @'
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
-public class ZorWin {
+public class ZorcrateWin {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)]
   public static extern IntPtr FindWindowW(string cls, string title);
   [DllImport("user32.dll")]
@@ -214,7 +214,7 @@ $WM_COMMAND = 0x0111
 $IDOK = 1
 $IDCANCEL = 2
 $IDM_ACTION_EXTRACT = 201      # «Извлечь» из resource.h
-$IDM_TOOLS_ASSOC = 351         # «Связать форматы с Zor»
+$IDM_TOOLS_ASSOC = 351         # «Связать форматы с Zorcrate»
 $IDC_ASK_PASSWORD = 2202       # поле ввода пароля
 $IDC_ASSOC_FIRST = 2301        # первая отметка в диалоге связи форматов
 $BM_CLICK = 0x00F5
@@ -236,8 +236,8 @@ $IDM_VIEW_THEME_DARK = 304
 # PowerShell превращает $null в пустую строку при передаче в параметр типа
 # string, и тогда FindWindow ищет окно с пустым именем класса или заголовком.
 # Поэтому отсутствующий аргумент передаётся как [NullString]::Value.
-function FindByTitle($title) { return [ZorWin]::FindWindowW([NullString]::Value, $title) }
-function FindByClass($cls) { return [ZorWin]::FindWindowW($cls, [NullString]::Value) }
+function FindByTitle($title) { return [ZorcrateWin]::FindWindowW([NullString]::Value, $title) }
+function FindByClass($cls) { return [ZorcrateWin]::FindWindowW($cls, [NullString]::Value) }
 
 # Окно нужного процесса, а не любое с таким классом. Прежде искали по
 # одному лишь классу сразу после Stop-Process, и находилось окно
@@ -247,7 +247,7 @@ function FindByClassOf($cls, $process) {
   $window = FindByClass $cls
   if ($window -eq [IntPtr]::Zero) { return [IntPtr]::Zero }
   $owner = 0
-  [void][ZorWin]::GetWindowThreadProcessId($window, [ref]$owner)
+  [void][ZorcrateWin]::GetWindowThreadProcessId($window, [ref]$owner)
   if ($owner -ne $process.Id) { return [IntPtr]::Zero }
   return $window
 }
@@ -255,7 +255,7 @@ function FindByClassOf($cls, $process) {
 function WaitFor($finder, $seconds) {
   for ($i = 0; $i -lt $seconds * 10; $i++) {
     $h = & $finder
-    if ($h -ne [IntPtr]::Zero -and [ZorWin]::IsWindowVisible($h)) { return $h }
+    if ($h -ne [IntPtr]::Zero -and [ZorcrateWin]::IsWindowVisible($h)) { return $h }
     Start-Sleep -Milliseconds 100
   }
   return [IntPtr]::Zero
@@ -267,20 +267,20 @@ function WaitFor($finder, $seconds) {
 # неубранного окна предыдущего и покажет чужой результат.
 function DismissMessageBox($seconds) {
   for ($i = 0; $i -lt $seconds * 10; $i++) {
-    $h = [ZorWin]::FindWindowW("#32770", "Zor")
-    if ($h -ne [IntPtr]::Zero -and [ZorWin]::IsWindowVisible($h)) {
+    $h = [ZorcrateWin]::FindWindowW("#32770", "Zorcrate")
+    if ($h -ne [IntPtr]::Zero -and [ZorcrateWin]::IsWindowVisible($h)) {
       $text = New-Object System.Text.StringBuilder 1024
-      $static = [ZorWin]::GetDlgItem($h, 0xFFFF)
+      $static = [ZorcrateWin]::GetDlgItem($h, 0xFFFF)
       if ($static -ne [IntPtr]::Zero) {
-        [void][ZorWin]::GetWindowTextW($static, $text, 1024)
+        [void][ZorcrateWin]::GetWindowTextW($static, $text, 1024)
       }
-      [void][ZorWin]::PostMessageW($h, $WM_COMMAND, [IntPtr]$IDOK, [IntPtr]::Zero)
+      [void][ZorcrateWin]::PostMessageW($h, $WM_COMMAND, [IntPtr]$IDOK, [IntPtr]::Zero)
       for ($k = 0; $k -lt 50; $k++) {
-        if (-not [ZorWin]::IsWindowVisible($h)) { break }
+        if (-not [ZorcrateWin]::IsWindowVisible($h)) { break }
         Start-Sleep -Milliseconds 100
       }
-      if ([ZorWin]::IsWindowVisible($h)) {
-        [void][ZorWin]::PostMessageW($h, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
+      if ([ZorcrateWin]::IsWindowVisible($h)) {
+        [void][ZorcrateWin]::PostMessageW($h, $WM_CLOSE, [IntPtr]::Zero, [IntPtr]::Zero)
         Start-Sleep -Milliseconds 500
       }
       return $text.ToString()
@@ -291,10 +291,10 @@ function DismissMessageBox($seconds) {
 }
 
 function AnswerPasswordDialog($dialog, $password) {
-  $field = [ZorWin]::GetDlgItem($dialog, $IDC_ASK_PASSWORD)
+  $field = [ZorcrateWin]::GetDlgItem($dialog, $IDC_ASK_PASSWORD)
   if ($field -eq [IntPtr]::Zero) { return $false }
-  [void][ZorWin]::SendMessageW($field, $WM_SETTEXT, [IntPtr]::Zero, $password)
-  [void][ZorWin]::PostMessageW($dialog, $WM_COMMAND, [IntPtr]$IDOK, [IntPtr]::Zero)
+  [void][ZorcrateWin]::SendMessageW($field, $WM_SETTEXT, [IntPtr]::Zero, $password)
+  [void][ZorcrateWin]::PostMessageW($dialog, $WM_COMMAND, [IntPtr]$IDOK, [IntPtr]::Zero)
   return $true
 }
 
@@ -303,13 +303,13 @@ function AnswerPasswordDialog($dialog, $password) {
 # --------------------------------------------------------------------------
 
 Set-Content -Path $log -Value "" -Encoding UTF8
-Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process zorcrate-gui -ErrorAction SilentlyContinue | Stop-Process -Force
 Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$root\src" | Out-Null
 
 # Короткий текст, имя и содержимое с кириллицей, файл крупнее буфера
 # шифрования: последний проверяет не только первую порцию данных.
-Set-Content -Path "$root\src\readme.txt" -Value "Zor password test" -Encoding UTF8
+Set-Content -Path "$root\src\readme.txt" -Value "Zorcrate password test" -Encoding UTF8
 Set-Content -Path "$root\src\русский.txt" -Value "Проверка кодировки имён" -Encoding UTF8
 $bytes = New-Object byte[] 300000
 (New-Object System.Random 12345).NextBytes($bytes)
@@ -321,7 +321,7 @@ Get-ChildItem "$root\src" -File | ForEach-Object {
 }
 
 Set-Location "$root\src"
-& $zor a -p parol123 --aes 256 "$root\aes.zip" readme.txt русский.txt big.bin | Out-Null
+& $zorcrate a -p parol123 --aes 256 "$root\aes.zip" readme.txt русский.txt big.bin | Out-Null
 
 # ZipCrypto наша программа только читает, поэтому такой архив создаём
 # сторонним архиватором — иначе этот путь чтения остался бы непроверенным.
@@ -371,7 +371,7 @@ function CountExtracted() {
 
 # Открывает архив в программе в чистом каталоге и возвращает её окно.
 function StartWithArchive($archive) {
-  Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process zorcrate-gui -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep -Milliseconds 300
   Remove-Item "$root\out" -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force "$root\out" | Out-Null
@@ -379,7 +379,7 @@ function StartWithArchive($archive) {
 
   $copy = "$root\out\archive" + [IO.Path]::GetExtension($archive)
   $process = Start-Process -FilePath $gui -ArgumentList $copy -PassThru
-  $main = WaitFor { FindByClassOf "ZorMainWindow" $process } 20
+  $main = WaitFor { FindByClassOf "ZorcrateMainWindow" $process } 20
   Start-Sleep -Milliseconds 700
   return @{ window = $main; process = $process }
 }
@@ -397,7 +397,7 @@ function StopApp($app) {
 
 # Ничего не выделяем: тогда распаковывается весь архив.
 function RequestExtract($app) {
-  [void][ZorWin]::PostMessageW($app.window, $WM_COMMAND,
+  [void][ZorcrateWin]::PostMessageW($app.window, $WM_COMMAND,
                                [IntPtr]$IDM_ACTION_EXTRACT, [IntPtr]::Zero)
 }
 
@@ -443,12 +443,12 @@ function CheckRefusal() {
   $ask = WaitFor { FindByTitle "Введите пароль" } 20
   if ($ask -eq [IntPtr]::Zero) { Check "окно ввода пароля появилось" $false; StopApp $app; return }
 
-  [void][ZorWin]::PostMessageW($ask, $WM_COMMAND, [IntPtr]$IDCANCEL, [IntPtr]::Zero)
+  [void][ZorcrateWin]::PostMessageW($ask, $WM_COMMAND, [IntPtr]$IDCANCEL, [IntPtr]::Zero)
   Start-Sleep -Seconds 3
   # Отказ от ввода — это отмена, а не поломка архива: окно с ошибкой здесь
   # только пугало бы, о случившемся сообщает строка состояния.
-  $box = [ZorWin]::FindWindowW("#32770", "Zor")
-  Check "окна с ошибкой не появилось" ($box -eq [IntPtr]::Zero -or -not [ZorWin]::IsWindowVisible($box))
+  $box = [ZorcrateWin]::FindWindowW("#32770", "Zorcrate")
+  Check "окна с ошибкой не появилось" ($box -eq [IntPtr]::Zero -or -not [ZorcrateWin]::IsWindowVisible($box))
   Check "ничего не распаковано" ((CountExtracted) -eq 0)
   StopApp $app
 }
@@ -484,7 +484,7 @@ function CheckRetryAfterWrongPassword() {
 # порядок действий другой, и проверять его нужно отдельно.
 function CheckEncryptedHeaders() {
   Note "=== 7z с зашифрованным оглавлением ==="
-  Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process zorcrate-gui -ErrorAction SilentlyContinue | Stop-Process -Force
   Start-Sleep -Milliseconds 300
   Remove-Item "$root\out" -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -ItemType Directory -Force "$root\out" | Out-Null
@@ -501,7 +501,7 @@ function CheckEncryptedHeaders() {
   }
   [void](AnswerPasswordDialog $ask "parol123")
 
-  $main = WaitFor { FindByClass "ZorMainWindow" } 20
+  $main = WaitFor { FindByClass "ZorcrateMainWindow" } 20
   Check "окно программы открылось" ($main -ne [IntPtr]::Zero)
   if ($main -eq [IntPtr]::Zero) {
     Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
@@ -510,7 +510,7 @@ function CheckEncryptedHeaders() {
   Start-Sleep -Milliseconds 1200
 
   # Пароль уже известен, поэтому распаковка не должна спрашивать заново.
-  [void][ZorWin]::PostMessageW($main, $WM_COMMAND,
+  [void][ZorcrateWin]::PostMessageW($main, $WM_COMMAND,
                                [IntPtr]$IDM_ACTION_EXTRACT, [IntPtr]::Zero)
   $again = WaitFor { FindByTitle "Введите пароль" } 3
   Check "при распаковке пароль не спрошен заново" ($again -eq [IntPtr]::Zero)
@@ -580,8 +580,8 @@ function BitmapsEqual($a, $b) {
 
 # Снимок окна в рисунок. Рабочий стол в него не попадает.
 function WindowBitmap($window) {
-  $rect = New-Object ZorWin+RECT
-  if (-not [ZorWin]::GetWindowRect($window, [ref]$rect)) { return $null }
+  $rect = New-Object ZorcrateWin+RECT
+  if (-not [ZorcrateWin]::GetWindowRect($window, [ref]$rect)) { return $null }
   $width = $rect.right - $rect.left
   $height = $rect.bottom - $rect.top
   if ($width -le 0 -or $height -le 0) { return $null }
@@ -590,7 +590,7 @@ function WindowBitmap($window) {
   $dc = $graphics.GetHdc()
   # 2 — рисовать вместе с содержимым, нарисованным через двойную
   # буферизацию; без этого список выходит пустым.
-  $drawn = [ZorWin]::PrintWindow($window, $dc, 2)
+  $drawn = [ZorcrateWin]::PrintWindow($window, $dc, 2)
   $graphics.ReleaseHdc($dc)
   $graphics.Dispose()
   if (-not $drawn) { $bitmap.Dispose(); return $null }
@@ -638,20 +638,20 @@ function CheckReadable {
 
   $before = $null
   try {
-    $before = (Get-ItemProperty -LiteralPath "HKCU:\Software\Zor" `
+    $before = (Get-ItemProperty -LiteralPath "HKCU:\Software\Zorcrate" `
                -Name Theme -ErrorAction Stop).Theme
   } catch { }
-  New-Item -Path "HKCU:\Software\Zor" -Force | Out-Null
-  Set-ItemProperty -LiteralPath "HKCU:\Software\Zor" -Name Theme -Value "dark"
+  New-Item -Path "HKCU:\Software\Zorcrate" -Force | Out-Null
+  Set-ItemProperty -LiteralPath "HKCU:\Software\Zorcrate" -Name Theme -Value "dark"
 
   $process = Start-Process -FilePath $gui -PassThru
   try {
-    $window = WaitFor { FindByClassOf "ZorMainWindow" $process } 10
+    $window = WaitFor { FindByClassOf "ZorcrateMainWindow" $process } 10
     if ($window -eq [IntPtr]::Zero) {
       Check "окно для проверки подписей открылось" $false ""
       return
     }
-    [void][ZorWin]::SetForegroundWindow($window)
+    [void][ZorcrateWin]::SetForegroundWindow($window)
     Start-Sleep -Milliseconds 800
 
     $bitmap = WindowBitmap $window
@@ -661,12 +661,12 @@ function CheckReadable {
     }
     try {
       # Полоса панели инструментов: от низа полосы меню и 26 точек вниз.
-      $info = New-Object ZorWin+MENUBARINFO
+      $info = New-Object ZorcrateWin+MENUBARINFO
       $info.cbSize = [Runtime.InteropServices.Marshal]::SizeOf($info)
       $top = 56
-      $rect = New-Object ZorWin+RECT
-      if ([ZorWin]::GetMenuBarInfo($window, -3, 0, [ref]$info) -and
-          [ZorWin]::GetWindowRect($window, [ref]$rect)) {
+      $rect = New-Object ZorcrateWin+RECT
+      if ([ZorcrateWin]::GetMenuBarInfo($window, -3, 0, [ref]$info) -and
+          [ZorcrateWin]::GetWindowRect($window, [ref]$rect)) {
         $top = $info.rcBar.bottom - $rect.top + 2
       }
       $range = BandRange $bitmap 4 $top 240 ($top + 26)
@@ -679,7 +679,7 @@ function CheckReadable {
 
     # Выпадающее меню — отдельное окно, в снимок главного оно не
     # попадает. Открывается сообщением, как от Alt+Ф.
-    [void][ZorWin]::PostMessageW($window, 0x0112, [IntPtr]0xF100,
+    [void][ZorcrateWin]::PostMessageW($window, 0x0112, [IntPtr]0xF100,
                                  [IntPtr]0x0444)
     $popup = WaitFor { FindByClass "#32768" } 5
     if ($popup -eq [IntPtr]::Zero) {
@@ -704,7 +704,7 @@ function CheckReadable {
           $menu.Dispose()
         }
       }
-      [void][ZorWin]::PostMessageW($popup, 0x0100, [IntPtr]27, [IntPtr]0)
+      [void][ZorcrateWin]::PostMessageW($popup, 0x0100, [IntPtr]27, [IntPtr]0)
       Start-Sleep -Milliseconds 300
     }
   } finally {
@@ -712,10 +712,10 @@ function CheckReadable {
       Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
     }
     if ($before) {
-      Set-ItemProperty -LiteralPath "HKCU:\Software\Zor" -Name Theme `
+      Set-ItemProperty -LiteralPath "HKCU:\Software\Zorcrate" -Name Theme `
                        -Value $before
     } else {
-      Remove-ItemProperty -LiteralPath "HKCU:\Software\Zor" -Name Theme `
+      Remove-ItemProperty -LiteralPath "HKCU:\Software\Zorcrate" -Name Theme `
                           -Force -ErrorAction SilentlyContinue
     }
   }
@@ -724,23 +724,23 @@ function CheckReadable {
 function CheckAppearance {
   Note "=== внешний вид и масштаб ==="
 
-  $icons = [ZorWin]::ExtractIconExW($gui, -1, $null, $null, 0)
+  $icons = [ZorcrateWin]::ExtractIconExW($gui, -1, $null, $null, 0)
   Check "в программе есть значок" ($icons -ge 1) "найдено значков: $icons"
 
   $version = (Get-Item $gui).VersionInfo.FileVersion
   Check "сведения о версии записаны" (-not [string]::IsNullOrWhiteSpace($version)) `
         "версия: '$version'"
 
-  Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process zorcrate-gui -ErrorAction SilentlyContinue | Stop-Process -Force
   $process = Start-Process -FilePath $gui -PassThru
-  $window = WaitFor { FindByClassOf "ZorMainWindow" $process } 10
+  $window = WaitFor { FindByClassOf "ZorcrateMainWindow" $process } 10
   Check "окно программы открылось" ($window -ne [IntPtr]::Zero) ""
 
   if ($window -ne [IntPtr]::Zero) {
     $awareness = -1
     try {
-      $context = [ZorWin]::GetWindowDpiAwarenessContext($window)
-      $awareness = [ZorWin]::GetAwarenessFromDpiAwarenessContext($context)
+      $context = [ZorcrateWin]::GetWindowDpiAwarenessContext($window)
+      $awareness = [ZorcrateWin]::GetAwarenessFromDpiAwarenessContext($context)
     } catch {
       $awareness = -2   # система старше Windows 10 1607
     }
@@ -753,7 +753,7 @@ function CheckAppearance {
     # прямоугольник, а проверка выше этого не замечала.
     $same = $true
     try {
-      $handle = [ZorWin]::ClassIcon($window)
+      $handle = [ZorcrateWin]::ClassIcon($window)
       if ($handle -eq [IntPtr]::Zero) {
         $same = $true
       } else {
@@ -770,9 +770,9 @@ function CheckAppearance {
     # Диалог связи форматов. Применять в нём ничего нельзя: он пишет в
     # реестр, а это дело отдельного набора проверок. Здесь важно, что он
     # достижим из меню и собран целиком — отметка на каждый формат.
-    [void][ZorWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$IDM_TOOLS_ASSOC,
+    [void][ZorcrateWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$IDM_TOOLS_ASSOC,
                                  [IntPtr]::Zero)
-    $dialog = WaitFor { FindByTitle "Связать форматы с Zor" } 5
+    $dialog = WaitFor { FindByTitle "Связать форматы с Zorcrate" } 5
     Check "диалог связи форматов открывается из меню" `
           ($dialog -ne [IntPtr]::Zero) ""
 
@@ -781,10 +781,10 @@ function CheckAppearance {
                     ".tgz", ".bz2")
       $wrong = ""
       for ($i = 0; $i -lt $expected.Count; $i++) {
-        $box = [ZorWin]::GetDlgItem($dialog, $IDC_ASSOC_FIRST + $i)
+        $box = [ZorcrateWin]::GetDlgItem($dialog, $IDC_ASSOC_FIRST + $i)
         $text = New-Object Text.StringBuilder 64
         if ($box -ne [IntPtr]::Zero) {
-          [void][ZorWin]::GetWindowTextW($box, $text, 64)
+          [void][ZorcrateWin]::GetWindowTextW($box, $text, 64)
         }
         if ($box -eq [IntPtr]::Zero -or $text.ToString() -ne $expected[$i]) {
           $wrong += "$($expected[$i]) "
@@ -792,7 +792,7 @@ function CheckAppearance {
       }
       Check "в диалоге есть отметка на каждый формат" ($wrong -eq "") $wrong
 
-      [void][ZorWin]::PostMessageW($dialog, $WM_COMMAND, [IntPtr]$IDCANCEL,
+      [void][ZorcrateWin]::PostMessageW($dialog, $WM_COMMAND, [IntPtr]$IDCANCEL,
                                    [IntPtr]::Zero)
       Start-Sleep -Milliseconds 500
     }
@@ -813,29 +813,29 @@ function CheckAppearance {
 # закрывается отказом.
 # --------------------------------------------------------------------------
 function CheckSetupWindow {
-  $setup = "C:\zortest\zor-setup.exe"
+  $setup = "C:\zorcratetest\zorcrate-setup.exe"
   if (-not (Test-Path -LiteralPath $setup)) {
-    Note "  (окно установщика не проверялось: нет zor-setup.exe)"
+    Note "  (окно установщика не проверялось: нет zorcrate-setup.exe)"
     return
   }
 
   $version = (Get-Item -LiteralPath $setup).VersionInfo.FileVersion
   $process = Start-Process -FilePath $setup -PassThru
   try {
-    $window = WaitFor { FindByTitle ("Установка Zor " + $version) } 10
+    $window = WaitFor { FindByTitle ("Установка Zorcrate " + $version) } 10
     Check "окно установщика открывается" ($window -ne [IntPtr]::Zero) ""
     if ($window -eq [IntPtr]::Zero) { return }
 
-    $directory = [ZorWin]::ControlText(
-        [ZorWin]::GetDlgItem($window, $IDC_SETUP_DIRECTORY))
-    Check "каталог установки предложен" ($directory -match "\\Zor$") $directory
+    $directory = [ZorcrateWin]::ControlText(
+        [ZorcrateWin]::GetDlgItem($window, $IDC_SETUP_DIRECTORY))
+    Check "каталог установки предложен" ($directory -match "\\Zorcrate$") $directory
     $wasProgramFiles = $directory
 
     $missing = ""
     foreach ($id in @($IDC_SETUP_SCOPE_ALL, $IDC_SETUP_SCOPE_USER,
                       $IDC_SETUP_ASSOCIATE, $IDC_SETUP_SHELL_MENU,
                       $IDC_SETUP_START_MENU)) {
-      if ([ZorWin]::GetDlgItem($window, $id) -eq [IntPtr]::Zero) {
+      if ([ZorcrateWin]::GetDlgItem($window, $id) -eq [IntPtr]::Zero) {
         $missing += "$id "
       }
     }
@@ -844,28 +844,28 @@ function CheckSetupWindow {
     # Главное поведение окна: установка только для себя не предлагает
     # команд меню Проводника. Запись о них читается лишь из ветви всей
     # машины, а библиотека лежала бы в каталоге этого пользователя.
-    $radio = [ZorWin]::GetDlgItem($window, $IDC_SETUP_SCOPE_USER)
+    $radio = [ZorcrateWin]::GetDlgItem($window, $IDC_SETUP_SCOPE_USER)
     if ($radio -ne [IntPtr]::Zero) {
-      [void][ZorWin]::PostMessageW($radio, $BM_CLICK, [IntPtr]::Zero,
+      [void][ZorcrateWin]::PostMessageW($radio, $BM_CLICK, [IntPtr]::Zero,
                                    [IntPtr]::Zero)
       Start-Sleep -Milliseconds 500
-      $box = [ZorWin]::GetDlgItem($window, $IDC_SETUP_SHELL_MENU)
+      $box = [ZorcrateWin]::GetDlgItem($window, $IDC_SETUP_SHELL_MENU)
       Check "выбор «только для меня» отключает команды меню" `
-            (-not [ZorWin]::IsWindowEnabled($box)) ""
+            (-not [ZorcrateWin]::IsWindowEnabled($box)) ""
 
-      $directory = [ZorWin]::ControlText(
-          [ZorWin]::GetDlgItem($window, $IDC_SETUP_DIRECTORY))
+      $directory = [ZorcrateWin]::ControlText(
+          [ZorcrateWin]::GetDlgItem($window, $IDC_SETUP_DIRECTORY))
       Check "и меняет каталог на свой" `
-            ($directory -ne $wasProgramFiles -and $directory -match "\\Zor$") `
+            ($directory -ne $wasProgramFiles -and $directory -match "\\Zorcrate$") `
             $directory
     }
 
-    [void][ZorWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$IDCANCEL,
+    [void][ZorcrateWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$IDCANCEL,
                                  [IntPtr]::Zero)
     Start-Sleep -Milliseconds 500
     Check "окно закрывается отказом, ничего не поставив" `
           ($process.HasExited -and
-           -not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "Programs\Zor"))) ""
+           -not (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA "Programs\Zorcrate"))) ""
   } finally {
     if (-not $process.HasExited) {
       Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
@@ -886,22 +886,22 @@ function CheckSetupWindow {
 function CheckTheme {
   $before = $null
   try {
-    $before = (Get-ItemProperty -LiteralPath "HKCU:\Software\Zor" `
+    $before = (Get-ItemProperty -LiteralPath "HKCU:\Software\Zorcrate" `
                -Name Theme -ErrorAction Stop).Theme
   } catch { }
 
   $process = Start-Process -FilePath $gui -PassThru
   try {
-    $window = WaitFor { FindByClassOf "ZorMainWindow" $process } 10
+    $window = WaitFor { FindByClassOf "ZorcrateMainWindow" $process } 10
     if ($window -eq [IntPtr]::Zero) {
       Check "окно для проверки оформления открылось" $false ""
       return
     }
-    [void][ZorWin]::SetForegroundWindow($window)
+    [void][ZorcrateWin]::SetForegroundWindow($window)
     Start-Sleep -Milliseconds 400
 
-    $width = [ZorWin]::ClientWidth($window)
-    $height = [ZorWin]::ClientHeight($window)
+    $width = [ZorcrateWin]::ClientWidth($window)
+    $height = [ZorcrateWin]::ClientHeight($window)
     $middleX = [int]($width / 2)
 
     # Три точки: пустое место на панели инструментов, середина списка,
@@ -912,31 +912,31 @@ function CheckTheme {
 
     foreach ($pair in @(@($IDM_VIEW_THEME_DARK, "тёмное", 0, 100),
                         @($IDM_VIEW_THEME_LIGHT, "светлое", 170, 255))) {
-      [void][ZorWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$pair[0],
+      [void][ZorcrateWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$pair[0],
                                    [IntPtr]::Zero)
       Start-Sleep -Milliseconds 700
 
       $values = @()
       foreach ($point in $points) {
-        $values += [ZorWin]::ClientBrightness($window, $point[0], $point[1])
+        $values += [ZorcrateWin]::ClientBrightness($window, $point[0], $point[1])
       }
       $inside = ($values | Where-Object { $_ -ge $pair[2] -and $_ -le $pair[3] }).Count
       Check ("$($pair[1]) оформление: окно, список и строка состояния") `
             ($inside -eq $values.Count) ("яркости: " + ($values -join ", "))
 
-      $menu = [ZorWin]::MenuBarBrightness($window)
+      $menu = [ZorcrateWin]::MenuBarBrightness($window)
       Check ("$($pair[1]) оформление: полоса меню") `
             ($menu -ge $pair[2] -and $menu -le $pair[3]) ("яркость: " + $menu)
     }
 
     # Выбор обязан переживать перезапуск: иначе человеку придётся
     # выбирать тему каждый раз заново.
-    [void][ZorWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$IDM_VIEW_THEME_DARK,
+    [void][ZorcrateWin]::PostMessageW($window, $WM_COMMAND, [IntPtr]$IDM_VIEW_THEME_DARK,
                                  [IntPtr]::Zero)
     Start-Sleep -Milliseconds 500
     $saved = $null
     try {
-      $saved = (Get-ItemProperty -LiteralPath "HKCU:\Software\Zor" `
+      $saved = (Get-ItemProperty -LiteralPath "HKCU:\Software\Zorcrate" `
                 -Name Theme -ErrorAction Stop).Theme
     } catch { }
     Check "выбор оформления сохранён" ($saved -eq "dark") ("записано: " + $saved)
@@ -946,10 +946,10 @@ function CheckTheme {
     }
     # Возвращаем, как было.
     if ($before) {
-      Set-ItemProperty -LiteralPath "HKCU:\Software\Zor" -Name Theme `
+      Set-ItemProperty -LiteralPath "HKCU:\Software\Zorcrate" -Name Theme `
                        -Value $before
     } else {
-      Remove-Item -LiteralPath "HKCU:\Software\Zor" -Force `
+      Remove-Item -LiteralPath "HKCU:\Software\Zorcrate" -Force `
                   -ErrorAction SilentlyContinue
     }
   }
@@ -1034,7 +1034,7 @@ function BytesAt($path, $offset, $expected) {
 }
 
 function CheckCreateFormats {
-  $work = "C:\zortest\формат-проба"
+  $work = "C:\zorcratetest\формат-проба"
   $sources = "$work\исходные"
   Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
   New-Item -Path $sources -ItemType Directory -Force | Out-Null
@@ -1062,26 +1062,26 @@ function CheckCreateFormats {
         continue
       }
 
-      $combo = [ZorWin]::GetDlgItem($dialog, $IDC_FORMAT)
-      [void][ZorWin]::SendMessagePtrW($combo, $CB_SETCURSEL, [IntPtr]$index,
+      $combo = [ZorcrateWin]::GetDlgItem($dialog, $IDC_FORMAT)
+      [void][ZorcrateWin]::SendMessagePtrW($combo, $CB_SETCURSEL, [IntPtr]$index,
                                       [IntPtr]::Zero)
       # Окно узнаёт о выборе из списка этим сообщением — ровно его
       # присылает система, когда человек щёлкает по строке списка.
-      [void][ZorWin]::SendMessagePtrW(
+      [void][ZorcrateWin]::SendMessagePtrW(
           $dialog, $WM_COMMAND,
           [IntPtr](($CBN_SELCHANGE -shl 16) -bor $IDC_FORMAT), $combo)
 
-      $typed = [ZorWin]::ControlText(
-          [ZorWin]::GetDlgItem($dialog, $IDC_ARCHIVE_PATH))
+      $typed = [ZorcrateWin]::ControlText(
+          [ZorcrateWin]::GetDlgItem($dialog, $IDC_ARCHIVE_PATH))
       Check "$($format.name): список подставил расширение в имя" `
             ($typed -eq $archive) ("в поле: " + $typed)
 
-      $allowed = [ZorWin]::IsWindowEnabled(
-          [ZorWin]::GetDlgItem($dialog, $IDC_PASSWORD))
+      $allowed = [ZorcrateWin]::IsWindowEnabled(
+          [ZorcrateWin]::GetDlgItem($dialog, $IDC_PASSWORD))
       Check "$($format.name): пароль спрашивается там, где шифрование есть" `
             ($allowed -eq $format.crypto) ("поле пароля доступно: " + $allowed)
 
-      [void][ZorWin]::PostMessageW($dialog, $WM_COMMAND, [IntPtr]$IDOK,
+      [void][ZorcrateWin]::PostMessageW($dialog, $WM_COMMAND, [IntPtr]$IDOK,
                                    [IntPtr]::Zero)
 
       $appeared = $false
@@ -1101,7 +1101,7 @@ function CheckCreateFormats {
       # ничего не доказывает, а разбирать текст, пришедший из чужой
       # кодовой страницы консоли, — отдельный источник ложных провалов.
       $into = "$work\извлечено$number"
-      & $zor x $archive -o $into --overwrite | Out-Null
+      & $zorcrate x $archive -o $into --overwrite | Out-Null
       $got = if (Test-Path -LiteralPath "$into\исходные") {
         Sha256Map "$into\исходные"
       } else { @{} }
@@ -1112,7 +1112,7 @@ function CheckCreateFormats {
       if (-not $process.HasExited) {
         Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
       }
-      Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+      Get-Process zorcrate-gui -ErrorAction SilentlyContinue | Stop-Process -Force
       Start-Sleep -Milliseconds 300
     }
   }
@@ -1125,7 +1125,7 @@ Run "оформление" { CheckTheme }
 Run "читаемость подписей" { CheckReadable }
 Run "окно установщика" { CheckSetupWindow }
 
-Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process zorcrate-gui -ErrorAction SilentlyContinue | Stop-Process -Force
 Note ""
 Note ("итог: пройдено $passed, провалено $failed")
 Note "=== проверка завершена ==="

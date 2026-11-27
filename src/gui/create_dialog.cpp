@@ -7,7 +7,7 @@
 #include "platform/win/fs.h"
 #include "resource.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 namespace {
 
 // Состояние диалога, передаётся обработчику.
@@ -18,7 +18,7 @@ struct DialogState {
   int level_index = 2;   // «обычное»: чем сжимали, пока это имело смысл
 };
 
-// Форматы, которые Zor создаёт, в порядке показа.
+// Форматы, которые Zorcrate создаёт, в порядке показа.
 //
 // Расширение здесь не для красоты: именно по нему window.cpp потом
 // выбирает, чем писать архив. Список в окне и выбор при записи сходятся
@@ -341,7 +341,7 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
         case IDOK: {
           const std::wstring path = GetText(dialog, IDC_ARCHIVE_PATH);
           if (path.empty()) {
-            MessageBoxW(dialog, L"Укажите имя архива.", L"Zor",
+            MessageBoxW(dialog, L"Укажите имя архива.", L"Zorcrate",
                         MB_OK | MB_ICONINFORMATION);
             SetFocus(GetDlgItem(dialog, IDC_ARCHIVE_PATH));
             return TRUE;
@@ -357,7 +357,7 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
                         L"По имени не видно, какой формат создавать.\n\n"
                         L"Выберите формат в списке — расширение "
                         L"подставится само.",
-                        L"Zor", MB_OK | MB_ICONINFORMATION);
+                        L"Zorcrate", MB_OK | MB_ICONINFORMATION);
             SetFocus(GetDlgItem(dialog, IDC_FORMAT));
             return TRUE;
           }
@@ -367,7 +367,7 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
           // Опечатка в пароле при создании означает безвозвратно
           // недоступные данные, поэтому его просят ввести дважды.
           if (password != again) {
-            MessageBoxW(dialog, L"Пароли не совпадают.", L"Zor",
+            MessageBoxW(dialog, L"Пароли не совпадают.", L"Zorcrate",
                         MB_OK | MB_ICONWARNING);
             SetFocus(GetDlgItem(dialog, IDC_PASSWORD_AGAIN));
             return TRUE;
@@ -380,7 +380,7 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
             MessageBoxW(dialog,
                         L"Шифрование есть только в формате ZIP.\n\n"
                         L"Выберите ZIP или уберите пароль.",
-                        L"Zor", MB_OK | MB_ICONWARNING);
+                        L"Zorcrate", MB_OK | MB_ICONWARNING);
             return TRUE;
           }
 
@@ -474,10 +474,10 @@ bool ShowCreateArchiveDialog(HWND parent, HINSTANCE instance,
                 (L"Не удалось открыть окно создания архива.\nКод Windows: " +
                  std::to_wstring(error))
                     .c_str(),
-                L"Zor", MB_OK | MB_ICONERROR);
+                L"Zorcrate", MB_OK | MB_ICONERROR);
     return false;
   }
   return result == IDOK;
 }
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

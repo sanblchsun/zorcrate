@@ -10,8 +10,8 @@
 #include <vector>
 
 #include "framework.h"
-#include "zor/codec/bzip2.h"
-#include "zor/io/stream.h"
+#include "zorcrate/codec/bzip2.h"
+#include "zorcrate/io/stream.h"
 
 namespace {
 
@@ -65,10 +65,10 @@ const char kTwoStreams[] =
 // Распаковывает поток целиком. chunk задаёт, по сколько байт забирают
 // данные: поток вытягивающий, и его состояние должно переживать остановку
 // в любом месте.
-zor::Result<std::vector<uint8_t>> Unpack(const std::vector<uint8_t>& packed,
+zorcrate::Result<std::vector<uint8_t>> Unpack(const std::vector<uint8_t>& packed,
                                          size_t chunk) {
-  zor::MemoryReader source(packed);
-  auto decoder = zor::Bzip2Decoder::Create(&source);
+  zorcrate::MemoryReader source(packed);
+  auto decoder = zorcrate::Bzip2Decoder::Create(&source);
   if (!decoder.ok()) return decoder.status();
 
   std::vector<uint8_t> out;
@@ -90,14 +90,14 @@ void ExpectUnpacks(const char* hex, const std::string& expected,
   for (size_t chunk : {size_t{1}, size_t{3}, size_t{64}, size_t{1 << 16}}) {
     auto result = Unpack(packed, chunk);
     if (!result.ok()) {
-      zor_test::ReportFailure(file, line,
+      zorcrate_test::ReportFailure(file, line,
                               "порция " + std::to_string(chunk) + ": " +
                                   result.status().message());
       continue;
     }
     const std::string got(result.value().begin(), result.value().end());
     if (got != expected) {
-      zor_test::ReportFailure(
+      zorcrate_test::ReportFailure(
           file, line,
           "порция " + std::to_string(chunk) + ": получено " +
               std::to_string(got.size()) + " байт вместо " +
@@ -111,19 +111,19 @@ void ExpectUnpacks(const char* hex, const std::string& expected,
 
 }  // namespace
 
-ZOR_TEST(Bzip2_распаковывает_текст) {
+ZORCRATE_TEST(Bzip2_распаковывает_текст) {
   EXPECT_UNPACKS(kShortText, "Привет, bzip2! Проверка распаковки.");
 }
 
-ZOR_TEST(Bzip2_распаковывает_пустой_поток) {
+ZORCRATE_TEST(Bzip2_распаковывает_пустой_поток) {
   EXPECT_UNPACKS(kEmpty, std::string());
 }
 
-ZOR_TEST(Bzip2_распаковывает_серию) {
+ZORCRATE_TEST(Bzip2_распаковывает_серию) {
   EXPECT_UNPACKS(kRun, std::string(1000, 'A'));
 }
 
-ZOR_TEST(Bzip2_серии_на_границах_счётчика) {
+ZORCRATE_TEST(Bzip2_серии_на_границах_счётчика) {
   std::string expected;
   for (int length : {1, 2, 3, 4, 5, 6, 255, 256, 257, 600}) {
     expected.append(static_cast<size_t>(length),
@@ -133,31 +133,31 @@ ZOR_TEST(Bzip2_серии_на_границах_счётчика) {
   EXPECT_UNPACKS(kRuns, expected);
 }
 
-ZOR_TEST(Bzip2_поток_из_нескольких_блоков) {
+ZORCRATE_TEST(Bzip2_поток_из_нескольких_блоков) {
   std::string expected;
   for (int i = 0; i < 40000; ++i) expected += "abcdefgh";
   EXPECT_UNPACKS(kPattern, expected);
 }
 
-ZOR_TEST(Bzip2_читает_склеенные_потоки) {
+ZORCRATE_TEST(Bzip2_читает_склеенные_потоки) {
   EXPECT_UNPACKS(kTwoStreams, "first part\nsecond part\n");
 }
 
-ZOR_TEST(Bzip2_пропускает_дополнение_за_последним_потоком) {
+ZORCRATE_TEST(Bzip2_пропускает_дополнение_за_последним_потоком) {
   // Шифрование и контейнеры дополняют данные до своей границы: за концом
   // последнего потока оказываются посторонние байты. Эталонный bzip2 их
   // тоже пропускает.
   std::vector<uint8_t> packed = FromHex(kTwoStreams);
   packed.insert(packed.end(), {0, 0, 0, 0, 0, 0, 0, 0});
   auto result = Unpack(packed, 64);
-  ZOR_EXPECT_OK(result.status());
+  ZORCRATE_EXPECT_OK(result.status());
   if (result.ok()) {
     const std::string got(result.value().begin(), result.value().end());
-    ZOR_EXPECT_EQ(got, std::string("first part\nsecond part\n"));
+    ZORCRATE_EXPECT_EQ(got, std::string("first part\nsecond part\n"));
   }
 }
 
-ZOR_TEST(Bzip2_не_прощает_порчу_второго_потока) {
+ZORCRATE_TEST(Bzip2_не_прощает_порчу_второго_потока) {
   // Пропуск дополнения не должен превращаться в пропуск повреждений:
   // заголовок второго потока на месте — значит поток есть, и разобран он
   // обязан быть целиком. Портим признак первого блока сразу за
@@ -166,49 +166,49 @@ ZOR_TEST(Bzip2_не_прощает_порчу_второго_потока) {
   std::vector<uint8_t> packed = FromHex(kTwoStreams);
   packed[second + 5] ^= 0x20;
   auto result = Unpack(packed, 64);
-  ZOR_EXPECT_ERROR(result.status(), zor::Error::kDataError);
+  ZORCRATE_EXPECT_ERROR(result.status(), zorcrate::Error::kDataError);
 }
 
-ZOR_TEST(Bzip2_отвергает_чужие_данные) {
+ZORCRATE_TEST(Bzip2_отвергает_чужие_данные) {
   const std::vector<uint8_t> garbage = {'n', 'o', 't', ' ', 'b', 'z'};
   auto result = Unpack(garbage, 64);
-  ZOR_EXPECT_ERROR(result.status(), zor::Error::kDataError);
+  ZORCRATE_EXPECT_ERROR(result.status(), zorcrate::Error::kDataError);
 }
 
-ZOR_TEST(Bzip2_отвергает_недопустимый_размер_блока) {
+ZORCRATE_TEST(Bzip2_отвергает_недопустимый_размер_блока) {
   std::vector<uint8_t> packed = FromHex(kShortText);
   packed[3] = '0';  // допустимы только цифры от 1 до 9
   auto result = Unpack(packed, 64);
-  ZOR_EXPECT_ERROR(result.status(), zor::Error::kDataError);
+  ZORCRATE_EXPECT_ERROR(result.status(), zorcrate::Error::kDataError);
 }
 
-ZOR_TEST(Bzip2_замечает_подмену_данных) {
+ZORCRATE_TEST(Bzip2_замечает_подмену_данных) {
   // Меняем байт в середине сжатого блока: контрольная сумма блока обязана
   // не сойтись, даже если разбор пройдёт без ошибок.
   std::vector<uint8_t> packed = FromHex(kShortText);
   packed[40] ^= 0x10;
   auto result = Unpack(packed, 64);
-  ZOR_EXPECT_FALSE(result.ok());
+  ZORCRATE_EXPECT_FALSE(result.ok());
 }
 
-ZOR_TEST(Bzip2_замечает_обрыв_данных) {
+ZORCRATE_TEST(Bzip2_замечает_обрыв_данных) {
   std::vector<uint8_t> packed = FromHex(kShortText);
   packed.resize(packed.size() - 6);
   auto result = Unpack(packed, 64);
-  ZOR_EXPECT_FALSE(result.ok());
+  ZORCRATE_EXPECT_FALSE(result.ok());
 }
 
-ZOR_TEST(Bzip2_внятно_отказывает_на_перемешивании) {
+ZORCRATE_TEST(Bzip2_внятно_отказывает_на_перемешивании) {
   // Признак случайного перемешивания стоит сразу за суммой блока. Способ
   // убрали из формата в 1998 году, и отказ должен быть внятным, а не
   // выглядеть как порча архива.
   std::vector<uint8_t> packed = FromHex(kShortText);
   packed[14] ^= 0x80;
   auto result = Unpack(packed, 64);
-  ZOR_EXPECT_ERROR(result.status(), zor::Error::kUnsupported);
+  ZORCRATE_EXPECT_ERROR(result.status(), zorcrate::Error::kUnsupported);
 }
 
-ZOR_TEST(Bzip2_переживает_порчу_любого_байта) {
+ZORCRATE_TEST(Bzip2_переживает_порчу_любого_байта) {
   // Ни одно повреждение не должно приводить к падению или зацикливанию:
   // параллельно это проверяется фаззингом, но здесь — на каждом байте.
   const std::vector<uint8_t> original = FromHex(kRuns);
@@ -219,7 +219,7 @@ ZOR_TEST(Bzip2_переживает_порчу_любого_байта) {
       auto result = Unpack(packed, 64);
       // Результат может оказаться и верным (испорчен незначащий бит), и
       // ошибочным. Недопустим только отказ работать вовсе.
-      ZOR_UNUSED_OK(result.ok());
+      ZORCRATE_UNUSED_OK(result.ok());
     }
   }
 }

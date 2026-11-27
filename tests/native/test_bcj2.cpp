@@ -16,8 +16,8 @@
 #include <vector>
 
 #include "framework.h"
-#include "zor/codec/bcj2.h"
-#include "zor/io/stream.h"
+#include "zorcrate/codec/bcj2.h"
+#include "zorcrate/io/stream.h"
 
 namespace {
 
@@ -40,14 +40,14 @@ std::vector<uint8_t> PlainCode(size_t size) {
 // байта начального значения арифметического кодировщика.
 const uint8_t kControl[5] = {0, 0, 0, 0, 0};
 
-zor::Result<std::vector<uint8_t>> Unpack(const std::vector<uint8_t>& main,
+zorcrate::Result<std::vector<uint8_t>> Unpack(const std::vector<uint8_t>& main,
                                          uint64_t output_size, size_t chunk) {
-  zor::MemoryReader main_stream(main);
-  zor::MemoryReader call_stream(nullptr, 0);
-  zor::MemoryReader jump_stream(nullptr, 0);
-  zor::MemoryReader control_stream(kControl, sizeof(kControl));
+  zorcrate::MemoryReader main_stream(main);
+  zorcrate::MemoryReader call_stream(nullptr, 0);
+  zorcrate::MemoryReader jump_stream(nullptr, 0);
+  zorcrate::MemoryReader control_stream(kControl, sizeof(kControl));
 
-  auto decoder = zor::Bcj2Decoder::Create(&main_stream, &call_stream,
+  auto decoder = zorcrate::Bcj2Decoder::Create(&main_stream, &call_stream,
                                           &jump_stream, &control_stream,
                                           output_size);
   if (!decoder.ok()) return decoder.status();
@@ -66,7 +66,7 @@ zor::Result<std::vector<uint8_t>> Unpack(const std::vector<uint8_t>& main,
 
 }  // namespace
 
-ZOR_TEST(Bcj2_поток_без_переходов_совпадает_со_входом) {
+ZORCRATE_TEST(Bcj2_поток_без_переходов_совпадает_со_входом) {
   // Размер взят больше окна подкачки (64 КБ), чтобы потоки подкачивались
   // не один раз, и не кратен размеру порции — иначе остановка всегда
   // приходилась бы на одно и то же место.
@@ -75,49 +75,49 @@ ZOR_TEST(Bcj2_поток_без_переходов_совпадает_со_вх�
   for (size_t chunk : {size_t{1}, size_t{3}, size_t{4096}, size_t{65536},
                        size_t{1 << 20}}) {
     auto result = Unpack(main, main.size(), chunk);
-    ZOR_EXPECT_OK(result.status());
-    if (result.ok()) ZOR_EXPECT_TRUE(result.value() == main);
+    ZORCRATE_EXPECT_OK(result.status());
+    if (result.ok()) ZORCRATE_EXPECT_TRUE(result.value() == main);
   }
 }
 
-ZOR_TEST(Bcj2_граница_порции_не_принимается_за_обрыв) {
+ZORCRATE_TEST(Bcj2_граница_порции_не_принимается_за_обрыв) {
   // Порция ровно в размер выхода: распаковщик сообщает о нужде в основном
   // потоке и тогда, когда выход уже заполнен, и принять это за обрыв
   // данных нельзя.
   const std::vector<uint8_t> main = PlainCode(70000);
   auto result = Unpack(main, main.size(), main.size());
-  ZOR_EXPECT_OK(result.status());
-  if (result.ok()) ZOR_EXPECT_TRUE(result.value() == main);
+  ZORCRATE_EXPECT_OK(result.status());
+  if (result.ok()) ZORCRATE_EXPECT_TRUE(result.value() == main);
 }
 
-ZOR_TEST(Bcj2_нехватка_данных_сообщается) {
+ZORCRATE_TEST(Bcj2_нехватка_данных_сообщается) {
   // Выход объявлен больше, чем дают входные потоки.
   const std::vector<uint8_t> main = PlainCode(1000);
   auto result = Unpack(main, main.size() + 100, 256);
-  ZOR_EXPECT_ERROR(result.status(), zor::Error::kUnexpectedEnd);
+  ZORCRATE_EXPECT_ERROR(result.status(), zorcrate::Error::kUnexpectedEnd);
 }
 
-ZOR_TEST(Bcj2_требует_все_четыре_потока) {
-  zor::MemoryReader stream(kControl, sizeof(kControl));
-  auto decoder = zor::Bcj2Decoder::Create(&stream, &stream, nullptr, &stream,
+ZORCRATE_TEST(Bcj2_требует_все_четыре_потока) {
+  zorcrate::MemoryReader stream(kControl, sizeof(kControl));
+  auto decoder = zorcrate::Bcj2Decoder::Create(&stream, &stream, nullptr, &stream,
                                           10);
-  ZOR_EXPECT_ERROR(decoder.status(), zor::Error::kInvalidArgument);
+  ZORCRATE_EXPECT_ERROR(decoder.status(), zorcrate::Error::kInvalidArgument);
 }
 
-ZOR_TEST(Bcj2_отвергает_испорченное_начало_потока_признаков) {
+ZORCRATE_TEST(Bcj2_отвергает_испорченное_начало_потока_признаков) {
   // Первый байт потока признаков обязан быть нулевым: иначе это не BCJ2.
   const uint8_t broken[5] = {7, 0, 0, 0, 0};
   const std::vector<uint8_t> main = PlainCode(100);
-  zor::MemoryReader main_stream(main);
-  zor::MemoryReader empty(nullptr, 0);
-  zor::MemoryReader control(broken, sizeof(broken));
+  zorcrate::MemoryReader main_stream(main);
+  zorcrate::MemoryReader empty(nullptr, 0);
+  zorcrate::MemoryReader control(broken, sizeof(broken));
 
-  auto decoder = zor::Bcj2Decoder::Create(&main_stream, &empty, &empty,
+  auto decoder = zorcrate::Bcj2Decoder::Create(&main_stream, &empty, &empty,
                                           &control, main.size());
-  ZOR_EXPECT_OK(decoder.status());
+  ZORCRATE_EXPECT_OK(decoder.status());
   if (!decoder.ok()) return;
 
   std::vector<uint8_t> buffer(main.size());
   auto got = decoder.value()->Read(buffer.data(), buffer.size());
-  ZOR_EXPECT_ERROR(got.status(), zor::Error::kDataError);
+  ZORCRATE_EXPECT_ERROR(got.status(), zorcrate::Error::kDataError);
 }

@@ -3,9 +3,9 @@
 #include <windows.h>
 
 #include "fs.h"
-#include "zor/archive/path.h"
+#include "zorcrate/archive/path.h"
 
-namespace zor::win {
+namespace zorcrate::win {
 namespace {
 
 // Преобразует метку времени в формат Windows.
@@ -169,7 +169,7 @@ Status DiskSink::EndEntry(size_t index, const Entry& entry,
   if (impl_->writer == nullptr) return Status::Ok();
 
   // Поток закрывается здесь: атрибуты и время ставятся уже закрытому файлу.
-  ZOR_UNUSED_OK(impl_->writer->Flush());
+  ZORCRATE_UNUSED_OK(impl_->writer->Flush());
   impl_->writer.reset();
 
   if (!result.ok()) {
@@ -231,4 +231,4 @@ bool DiskSink::ReportProgress(uint64_t done, uint64_t total) {
   return reporter_(reporter_context_, impl_->current_entry, done, total);
 }
 
-}  // namespace zor::win
+}  // namespace zorcrate::win

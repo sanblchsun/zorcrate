@@ -17,7 +17,7 @@ namespace {
 
 class Factory final : public IClassFactory {
  public:
-  Factory() { zor::shell::AddLiveObject(); }
+  Factory() { zorcrate::shell::AddLiveObject(); }
 
   IFACEMETHODIMP QueryInterface(REFIID id, void** out) override {
     if (out == nullptr) return E_POINTER;
@@ -46,7 +46,7 @@ class Factory final : public IClassFactory {
     // кто его не умеет.
     if (outer != nullptr) return CLASS_E_NOAGGREGATION;
 
-    IExplorerCommand* command = zor::shell::CreateRootCommand();
+    IExplorerCommand* command = zorcrate::shell::CreateRootCommand();
     if (command == nullptr) return E_OUTOFMEMORY;
 
     const HRESULT result = command->QueryInterface(id, out);
@@ -56,15 +56,15 @@ class Factory final : public IClassFactory {
 
   IFACEMETHODIMP LockServer(BOOL lock) override {
     if (lock) {
-      zor::shell::AddLiveObject();
+      zorcrate::shell::AddLiveObject();
     } else {
-      zor::shell::ReleaseLiveObject();
+      zorcrate::shell::ReleaseLiveObject();
     }
     return S_OK;
   }
 
  private:
-  ~Factory() { zor::shell::ReleaseLiveObject(); }
+  ~Factory() { zorcrate::shell::ReleaseLiveObject(); }
 
   ULONG references_ = 1;
 };
@@ -75,7 +75,7 @@ extern "C" {
 
 BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID) {
   if (reason == DLL_PROCESS_ATTACH) {
-    zor::shell::SetModule(module);
+    zorcrate::shell::SetModule(module);
     // Оповещения о потоках нам не нужны, а Проводник их создаёт много.
     DisableThreadLibraryCalls(module);
   }
@@ -86,7 +86,7 @@ HRESULT STDAPICALLTYPE DllGetClassObject(REFCLSID clsid, REFIID id,
                                          void** out) {
   if (out == nullptr) return E_POINTER;
   *out = nullptr;
-  if (clsid != kZorCommandClsid) return CLASS_E_CLASSNOTAVAILABLE;
+  if (clsid != kZorcrateCommandClsid) return CLASS_E_CLASSNOTAVAILABLE;
 
   auto* factory = new (std::nothrow) Factory();
   if (factory == nullptr) return E_OUTOFMEMORY;
@@ -97,7 +97,7 @@ HRESULT STDAPICALLTYPE DllGetClassObject(REFCLSID clsid, REFIID id,
 }
 
 HRESULT STDAPICALLTYPE DllCanUnloadNow() {
-  return zor::shell::LiveObjectCount() == 0 ? S_OK : S_FALSE;
+  return zorcrate::shell::LiveObjectCount() == 0 ? S_OK : S_FALSE;
 }
 
 }  // extern "C"

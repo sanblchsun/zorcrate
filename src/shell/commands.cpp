@@ -9,14 +9,14 @@
 #include <string>
 #include <vector>
 
-namespace zor::shell {
+namespace zorcrate::shell {
 namespace {
 
 std::atomic<long> g_objects{0};
 HMODULE g_module = nullptr;
 
 
-// Расширения архивов, которые Zor открывает.
+// Расширения архивов, которые Zorcrate открывает.
 //
 // Список повторяет таблицу из platform/win/assoc.h. Включить её сюда
 // нельзя: за ней тянется ядро, а эта библиотека живёт внутри Проводника
@@ -118,7 +118,7 @@ std::wstring ModuleDirectory() {
 std::wstring GuiPath() {
   const std::wstring directory = ModuleDirectory();
   if (directory.empty()) return std::wstring();
-  return directory + L"\\zor-gui.exe";
+  return directory + L"\\zorcrate-gui.exe";
 }
 
 // --------------------------------------------------------------------------
@@ -183,13 +183,13 @@ std::wstring SuggestedArchiveName(const Selection& selection) {
 //
 // Командная строка Windows вмещает 32767 знаков, и выделение из тысячи
 // файлов её переполняет. Молча потерять часть выделенного нельзя, поэтому
-// длинный список уходит файлом, а zor-gui читает его и удаляет.
+// длинный список уходит файлом, а zorcrate-gui читает его и удаляет.
 std::wstring WriteListFile(const std::vector<std::wstring>& paths) {
   wchar_t directory[MAX_PATH] = {};
   if (GetTempPathW(MAX_PATH, directory) == 0) return std::wstring();
 
   wchar_t path[MAX_PATH] = {};
-  if (GetTempFileNameW(directory, L"zor", 0, path) == 0) return std::wstring();
+  if (GetTempFileNameW(directory, L"zorcrate", 0, path) == 0) return std::wstring();
 
   HANDLE file = CreateFileW(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
                             FILE_ATTRIBUTE_TEMPORARY, nullptr);
@@ -262,7 +262,7 @@ HRESULT LaunchWithPaths(const std::wstring& verb, const Selection& selection) {
   return Launch(verb + L" --list " + Quote(list));
 }
 
-// Значок рядом с пунктом «Zor» в меню. Меню принимает не значок, а
+// Значок рядом с пунктом «Zorcrate» в меню. Меню принимает не значок, а
 // растр, и перерисовать одно в другое приходится вручную — прозрачность
 // иначе потеряется и вокруг буквы появится чёрная рамка.
 //
@@ -315,9 +315,9 @@ HBITMAP MenuIcon() {
 std::wstring TitleOf(Kind kind, const Selection& selection) {
   switch (kind) {
     case Kind::kRoot:
-      return L"Zor";
+      return L"Zorcrate";
     case Kind::kOpen:
-      return L"Открыть в Zor";
+      return L"Открыть в Zorcrate";
     case Kind::kExtractHere:
       return L"Извлечь сюда";
     case Kind::kExtractTo:
@@ -334,7 +334,7 @@ std::wstring TitleOf(Kind kind, const Selection& selection) {
     case Kind::kAddZip:
       return L"Добавить в «" + SuggestedArchiveName(selection) + L"»";
   }
-  return L"Zor";
+  return L"Zorcrate";
 }
 
 EXPCMDSTATE StateOf(Kind kind, const Selection& selection) {
@@ -430,7 +430,7 @@ class Command final : public IExplorerCommand,
 
   IFACEMETHODIMP GetIcon(IShellItemArray*, LPWSTR* resource) override {
     if (resource == nullptr) return E_POINTER;
-    // Значок только у корневой команды: по нему Zor и узнаётся в меню.
+    // Значок только у корневой команды: по нему Zorcrate и узнаётся в меню.
     // У вложенных его нет — ряд разномастных картинок читается хуже,
     // чем ровный список подписей.
     if (kind_ != Kind::kRoot) return E_NOTIMPL;
@@ -535,7 +535,7 @@ class Command final : public IExplorerCommand,
     item.cbSize = sizeof(item);
     item.fMask = MIIM_SUBMENU | MIIM_STRING;
     item.hSubMenu = submenu;
-    item.dwTypeData = const_cast<wchar_t*>(L"Zor");
+    item.dwTypeData = const_cast<wchar_t*>(L"Zorcrate");
 
     HBITMAP icon = MenuIcon();
     if (icon != nullptr) {
@@ -661,4 +661,4 @@ void AddLiveObject() { ++g_objects; }
 void ReleaseLiveObject() { --g_objects; }
 void SetModule(HMODULE module) { g_module = module; }
 
-}  // namespace zor::shell
+}  // namespace zorcrate::shell

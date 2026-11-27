@@ -4,7 +4,7 @@
 
 #include "platform/win/fs.h"
 
-namespace zor::win {
+namespace zorcrate::win {
 namespace {
 
 Status RegistryError(const char* what, HKEY root, const std::wstring& subkey,
@@ -129,7 +129,7 @@ bool RegKeyIsEmpty(HKEY root, const std::wstring& subkey) {
 
 void RegDeleteEmptyKey(HKEY root, const std::wstring& subkey) {
   if (RegKeyIsEmpty(root, subkey)) {
-    ZOR_UNUSED_OK(RegDeleteKeyW(root, subkey.c_str()));
+    ZORCRATE_UNUSED_OK(RegDeleteKeyW(root, subkey.c_str()));
   }
 }
 
@@ -142,4 +142,4 @@ void NotifyShellOfRegistryChange() {
                  nullptr);
 }
 
-}  // namespace zor::win
+}  // namespace zorcrate::win

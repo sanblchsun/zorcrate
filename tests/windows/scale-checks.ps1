@@ -4,9 +4,9 @@
 # всей машины. Возвращает его обратно всегда, в том числе при ошибке,
 # но в обычный набор проверок такое вмешательство ставить не стоит.
 #
-#   scripts/windows/vm.sh put build-win/zor-gui.exe C:/zortest/zor-gui.exe
+#   scripts/windows/vm.sh put build-win/zorcrate-gui.exe C:/zorcratetest/zorcrate-gui.exe
 #   scripts/windows/vm.sh put scripts/windows/set-scale.ps1 \
-#                            C:/zortest/set-scale.ps1
+#                            C:/zorcratetest/set-scale.ps1
 #   scripts/windows/vm.sh insession tests/windows/scale-checks.ps1
 #
 # Что именно ловится. Объявить в манифесте слежение за масштабом мало:
@@ -17,9 +17,9 @@
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$gui = "C:\zortest\zor-gui.exe"
-$archive = "C:\zortest\test.7z"
-$setScale = "C:\zortest\set-scale.ps1"
+$gui = "C:\zorcratetest\zorcrate-gui.exe"
+$archive = "C:\zorcratetest\test.7z"
+$setScale = "C:\zorcratetest\set-scale.ps1"
 
 $passed = 0
 $failed = 0
@@ -33,7 +33,7 @@ function Check($name, $condition, $detail = "") {
   }
 }
 
-Add-Type -Namespace Zor -Name W -MemberDefinition @"
+Add-Type -Namespace Zorcrate -Name W -MemberDefinition @"
 [DllImport("user32.dll", CharSet=CharSet.Unicode)]
 public static extern System.IntPtr FindWindowW(string cls, string title);
 [DllImport("user32.dll", CharSet=CharSet.Unicode)]
@@ -47,14 +47,14 @@ public static extern System.IntPtr SendMessageW(System.IntPtr h, uint m,
 public static extern int GetWindowThreadProcessId(System.IntPtr h, out int process);
 "@
 
-function FindMain { return [Zor.W]::FindWindowW("ZorMainWindow", [NullString]::Value) }
+function FindMain { return [Zorcrate.W]::FindWindowW("ZorcrateMainWindow", [NullString]::Value) }
 
 # Окно возвращается только своё. Искать по одному классу нельзя: сразу
 # после Stop-Process прежнее окно ещё существует, его и находили — оно
 # отвечало на сообщения, а затем исчезало, и все размеры приходили
 # нулями.
 function StartGui {
-  Get-Process zor-gui -ErrorAction SilentlyContinue | ForEach-Object {
+  Get-Process zorcrate-gui -ErrorAction SilentlyContinue | ForEach-Object {
     $_.Kill()
     [void]$_.WaitForExit(5000)
   }
@@ -63,7 +63,7 @@ function StartGui {
     $w = FindMain
     if ($w -ne [IntPtr]::Zero) {
       $owner = 0
-      [void][Zor.W]::GetWindowThreadProcessId($w, [ref]$owner)
+      [void][Zorcrate.W]::GetWindowThreadProcessId($w, [ref]$owner)
       if ($owner -eq $process.Id) {
         Start-Sleep -Milliseconds 700
         return $w
@@ -81,13 +81,13 @@ function StartGui {
 # это Measure-Object. Вызов молча уходил в него, все числа приходили
 # пустыми, а проверки при этом проходили — сравнивать было нечего.
 function ReadMetrics($window) {
-  $result = @{ dpi = [Zor.W]::GetDpiForWindow($window); columns = @(); button = 0 }
-  $list = [Zor.W]::FindWindowExW($window, [IntPtr]::Zero, "SysListView32",
+  $result = @{ dpi = [Zorcrate.W]::GetDpiForWindow($window); columns = @(); button = 0 }
+  $list = [Zorcrate.W]::FindWindowExW($window, [IntPtr]::Zero, "SysListView32",
                                  [NullString]::Value)
   if ($list -ne [IntPtr]::Zero) {
     for ($i = 0; $i -lt 5; $i++) {
       # LVM_GETCOLUMNWIDTH = LVM_FIRST + 29
-      $result.columns += [int][Zor.W]::SendMessageW($list, 0x101D, [IntPtr]$i,
+      $result.columns += [int][Zorcrate.W]::SendMessageW($list, 0x101D, [IntPtr]$i,
                                                     [IntPtr]::Zero)
     }
   }
@@ -101,11 +101,11 @@ function ReadMetrics($window) {
   # указатель, и растёт вместе со шрифтом. Размеры окон тут не годятся
   # вовсе: PowerShell о масштабе не осведомлён, и система подменяет
   # ему все прямоугольники уменьшенными.
-  $bar = [Zor.W]::FindWindowExW($window, [IntPtr]::Zero, "ToolbarWindow32",
+  $bar = [Zorcrate.W]::FindWindowExW($window, [IntPtr]::Zero, "ToolbarWindow32",
                                 [NullString]::Value)
   if ($bar -ne [IntPtr]::Zero) {
     # TB_GETBUTTONSIZE = WM_USER + 58
-    $size = [int][Zor.W]::SendMessageW($bar, 0x043A, [IntPtr]::Zero, [IntPtr]::Zero)
+    $size = [int][Zorcrate.W]::SendMessageW($bar, 0x043A, [IntPtr]::Zero, [IntPtr]::Zero)
     $result.button = $size -band 0xFFFF
   }
   return $result
@@ -173,7 +173,7 @@ try {
   }
 } finally {
   SetScale $original | Out-Null
-  Get-Process zor-gui -ErrorAction SilentlyContinue | Stop-Process -Force
+  Get-Process zorcrate-gui -ErrorAction SilentlyContinue | Stop-Process -Force
 }
 
 Write-Output ""

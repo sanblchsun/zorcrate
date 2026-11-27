@@ -7,7 +7,7 @@
 // при этом загружаются в этот процесс, а не в Проводник, — поэтому
 // библиотеку после проверки можно спокойно пересобрать.
 //
-//   zor_shell_menu C:\путь\архив.7z [ещё пути...]
+//   zorcrate_shell_menu C:\путь\архив.7z [ещё пути...]
 //
 // В поставку не входит.
 
@@ -46,7 +46,7 @@ void PrintMenu(HMENU menu, int depth) {
     }
     if (title.empty()) title = L"(без подписи)";
 
-    zor::Console::Out().Line(std::wstring(static_cast<size_t>(depth) * 2, L' ') +
+    zorcrate::Console::Out().Line(std::wstring(static_cast<size_t>(depth) * 2, L' ') +
                              title);
 
     if (info.hSubMenu != nullptr) {
@@ -62,18 +62,18 @@ void PrintMenu(HMENU menu, int depth) {
 int Probe() {
   IExplorerCommand* command = nullptr;
   const HRESULT result =
-      CoCreateInstance(kZorCommandClsid, nullptr, CLSCTX_INPROC_SERVER,
+      CoCreateInstance(kZorcrateCommandClsid, nullptr, CLSCTX_INPROC_SERVER,
                        IID_IExplorerCommand, reinterpret_cast<void**>(&command));
   wchar_t code[32];
   swprintf(code, 32, L"0x%08lX", static_cast<unsigned long>(result));
   if (FAILED(result) || command == nullptr) {
-    zor::Console::Out().Line(std::wstring(L"объект не создан: ") + code);
+    zorcrate::Console::Out().Line(std::wstring(L"объект не создан: ") + code);
     return 1;
   }
 
   PWSTR title = nullptr;
   const HRESULT named = command->GetTitle(nullptr, &title);
-  zor::Console::Out().Line(
+  zorcrate::Console::Out().Line(
       std::wstring(L"объект создан, подпись: ") +
       (SUCCEEDED(named) && title != nullptr ? title : L"(нет)"));
   if (title != nullptr) CoTaskMemFree(title);
@@ -92,37 +92,37 @@ int Direct(IShellFolder* folder, const std::vector<PITEMID_CHILD>& children) {
       const_cast<PCUITEMID_CHILD*>(children.data()), IID_IDataObject, nullptr,
       reinterpret_cast<void**>(&data));
   if (FAILED(result) || data == nullptr) {
-    zor::Console::Out().Line(L"не удалось получить данные выделения");
+    zorcrate::Console::Out().Line(L"не удалось получить данные выделения");
     return 1;
   }
 
   wchar_t code[32];
   IShellExtInit* init = nullptr;
-  result = CoCreateInstance(kZorCommandClsid, nullptr, CLSCTX_INPROC_SERVER,
+  result = CoCreateInstance(kZorcrateCommandClsid, nullptr, CLSCTX_INPROC_SERVER,
                             IID_IShellExtInit, reinterpret_cast<void**>(&init));
   if (FAILED(result) || init == nullptr) {
     swprintf(code, 32, L"0x%08lX", static_cast<unsigned long>(result));
-    zor::Console::Out().Line(std::wstring(L"IShellExtInit не получен: ") + code);
+    zorcrate::Console::Out().Line(std::wstring(L"IShellExtInit не получен: ") + code);
     return 1;
   }
 
   result = init->Initialize(nullptr, data, nullptr);
   swprintf(code, 32, L"0x%08lX", static_cast<unsigned long>(result));
-  zor::Console::Out().Line(std::wstring(L"Initialize: ") + code);
+  zorcrate::Console::Out().Line(std::wstring(L"Initialize: ") + code);
 
   IContextMenu* context = nullptr;
   result = init->QueryInterface(IID_IContextMenu,
                                 reinterpret_cast<void**>(&context));
   if (FAILED(result) || context == nullptr) {
     swprintf(code, 32, L"0x%08lX", static_cast<unsigned long>(result));
-    zor::Console::Out().Line(std::wstring(L"IContextMenu не получен: ") + code);
+    zorcrate::Console::Out().Line(std::wstring(L"IContextMenu не получен: ") + code);
     return 1;
   }
 
   HMENU menu = CreatePopupMenu();
   result = context->QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL);
   swprintf(code, 32, L"0x%08lX", static_cast<unsigned long>(result));
-  zor::Console::Out().Line(std::wstring(L"QueryContextMenu: ") + code +
+  zorcrate::Console::Out().Line(std::wstring(L"QueryContextMenu: ") + code +
                            L", пунктов " +
                            std::to_wstring(GetMenuItemCount(menu)));
   PrintMenu(menu, 0);
@@ -136,14 +136,14 @@ int Direct(IShellFolder* folder, const std::vector<PITEMID_CHILD>& children) {
 
 int wmain(int argc, wchar_t** argv) {
   if (argc < 2) {
-    zor::Console::Err().Line(
-        L"использование: zor_shell_menu <путь...> | --probe");
+    zorcrate::Console::Err().Line(
+        L"использование: zorcrate_shell_menu <путь...> | --probe");
     return 2;
   }
 
   const HRESULT started = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   if (FAILED(started)) {
-    zor::Console::Err().Line(L"не удалось начать работу с COM");
+    zorcrate::Console::Err().Line(L"не удалось начать работу с COM");
     return 1;
   }
 
@@ -161,7 +161,7 @@ int wmain(int argc, wchar_t** argv) {
     direct = true;
     first_path = 2;
     if (argc < 3) {
-      zor::Console::Err().Line(L"использование: zor_shell_menu --direct <путь>");
+      zorcrate::Console::Err().Line(L"использование: zorcrate_shell_menu --direct <путь>");
       return 2;
     }
   }
@@ -176,7 +176,7 @@ int wmain(int argc, wchar_t** argv) {
   for (int i = first_path; i < argc; ++i) {
     LPITEMIDLIST full = nullptr;
     if (FAILED(SHParseDisplayName(argv[i], nullptr, &full, 0, nullptr))) {
-      zor::Console::Err().Line(std::wstring(L"не найден путь: ") + argv[i]);
+      zorcrate::Console::Err().Line(std::wstring(L"не найден путь: ") + argv[i]);
       return 1;
     }
     owned.push_back(full);
@@ -185,7 +185,7 @@ int wmain(int argc, wchar_t** argv) {
     IShellFolder* parent = nullptr;
     if (FAILED(SHBindToParent(full, IID_IShellFolder,
                               reinterpret_cast<void**>(&parent), &child))) {
-      zor::Console::Err().Line(L"не удалось найти папку элемента");
+      zorcrate::Console::Err().Line(L"не удалось найти папку элемента");
       return 1;
     }
     if (folder == nullptr) {
@@ -204,14 +204,14 @@ int wmain(int argc, wchar_t** argv) {
       const_cast<PCUITEMID_CHILD*>(children.data()), IID_IContextMenu, nullptr,
       reinterpret_cast<void**>(&context));
   if (FAILED(result) || context == nullptr) {
-    zor::Console::Err().Line(L"не удалось получить меню элементов");
+    zorcrate::Console::Err().Line(L"не удалось получить меню элементов");
     return 1;
   }
 
   HMENU menu = CreatePopupMenu();
   result = context->QueryContextMenu(menu, 0, 1, 0x7FFF, CMF_NORMAL);
   if (FAILED(result)) {
-    zor::Console::Err().Line(L"не удалось собрать меню");
+    zorcrate::Console::Err().Line(L"не удалось собрать меню");
     return 1;
   }
 

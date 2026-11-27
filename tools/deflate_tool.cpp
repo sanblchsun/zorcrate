@@ -1,4 +1,4 @@
-// deflate_tool.cpp — средство разработки: сжимает поток ядром Zor.
+// deflate_tool.cpp — средство разработки: сжимает поток ядром Zorcrate.
 //
 //   deflate_tool <raw|zlib|gzip> <уровень> <вход> <выход>
 //   deflate_tool <raw|zlib|gzip> <уровень> <вход> --bench <повторов>
@@ -13,22 +13,22 @@
 #include <string>
 #include <vector>
 
-#include "zor/codec/deflate.h"
-#include "zor/io/file_stream.h"
-#include "zor/io/stream.h"
+#include "zorcrate/codec/deflate.h"
+#include "zorcrate/io/file_stream.h"
+#include "zorcrate/io/stream.h"
 
 namespace {
 
-bool ParseWrapper(const std::string& name, zor::DeflateWrapper* out) {
-  if (name == "raw")  { *out = zor::DeflateWrapper::kRaw;  return true; }
-  if (name == "zlib") { *out = zor::DeflateWrapper::kZlib; return true; }
-  if (name == "gzip") { *out = zor::DeflateWrapper::kGzip; return true; }
+bool ParseWrapper(const std::string& name, zorcrate::DeflateWrapper* out) {
+  if (name == "raw")  { *out = zorcrate::DeflateWrapper::kRaw;  return true; }
+  if (name == "zlib") { *out = zorcrate::DeflateWrapper::kZlib; return true; }
+  if (name == "gzip") { *out = zorcrate::DeflateWrapper::kGzip; return true; }
   return false;
 }
 
-int RunBenchmark(const char* path, const zor::DeflateOptions& options,
+int RunBenchmark(const char* path, const zorcrate::DeflateOptions& options,
                  int repeats) {
-  auto input = zor::OpenStdioFileReader(path);
+  auto input = zorcrate::OpenStdioFileReader(path);
   if (!input.ok()) {
     std::fprintf(stderr, "ошибка: %s\n", input.status().message().c_str());
     return 1;
@@ -42,9 +42,9 @@ int RunBenchmark(const char* path, const zor::DeflateOptions& options,
   double best = 1e9;
   uint64_t produced = 0;
   for (int i = 0; i < repeats; ++i) {
-    zor::MemoryWriter sink;
+    zorcrate::MemoryWriter sink;
     const auto start = std::chrono::steady_clock::now();
-    zor::Deflater deflater(&sink, options);
+    zorcrate::Deflater deflater(&sink, options);
     if (!deflater.Write(payload.data(), payload.size()).ok() ||
         !deflater.Finish().ok()) {
       std::fprintf(stderr, "ошибка сжатия\n");
@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
     return 2;
   }
 
-  zor::DeflateOptions options;
+  zorcrate::DeflateOptions options;
   if (!ParseWrapper(argv[1], &options.wrapper)) {
     std::fprintf(stderr, "неизвестная оболочка: %s\n", argv[1]);
     return 2;
@@ -86,23 +86,23 @@ int main(int argc, char** argv) {
     return RunBenchmark(argv[3], options, std::atoi(argv[5]));
   }
 
-  auto input = zor::OpenStdioFileReader(argv[3]);
+  auto input = zorcrate::OpenStdioFileReader(argv[3]);
   if (!input.ok()) {
     std::fprintf(stderr, "ошибка: %s\n", input.status().message().c_str());
     return 1;
   }
-  auto output = zor::CreateStdioFileWriter(argv[4]);
+  auto output = zorcrate::CreateStdioFileWriter(argv[4]);
   if (!output.ok()) {
     std::fprintf(stderr, "ошибка: %s\n", output.status().message().c_str());
     return 1;
   }
 
-  const zor::Status status =
-      zor::Deflate(input.value().get(), output.value().get(), options);
+  const zorcrate::Status status =
+      zorcrate::Deflate(input.value().get(), output.value().get(), options);
   if (!status.ok()) {
     std::fprintf(stderr, "ошибка сжатия: %s\n", status.message().c_str());
     return 1;
   }
-  ZOR_UNUSED_OK(output.value()->Flush());
+  ZORCRATE_UNUSED_OK(output.value()->Flush());
   return 0;
 }

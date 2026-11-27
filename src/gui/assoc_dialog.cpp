@@ -12,7 +12,7 @@
 #include "shell/registration.h"
 #include "resource.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 namespace {
 
 int CheckBoxId(size_t index) {
@@ -27,9 +27,9 @@ int CheckBoxId(size_t index) {
 // мы, и отказ — это просто отказ, а не ошибка.
 std::wstring ApplyMenu(HWND dialog, bool enable) {
   const std::wstring cli =
-      zor::win::JoinPath(zor::win::ProgramDirectory(), L"zor.exe");
-  if (!zor::win::PathExists(cli)) {
-    return L"рядом с программой нет zor.exe: команды меню ставит она";
+      zorcrate::win::JoinPath(zorcrate::win::ProgramDirectory(), L"zorcrate.exe");
+  if (!zorcrate::win::PathExists(cli)) {
+    return L"рядом с программой нет zorcrate.exe: команды меню ставит она";
   }
 
   SHELLEXECUTEINFOW info = {};
@@ -57,9 +57,9 @@ std::wstring ApplyMenu(HWND dialog, bool enable) {
 // отличить «не трогали» от «сняли» можно только сравнением с тем, что
 // было при открытии диалога.
 std::wstring Apply(HWND dialog) {
-  const auto& formats = zor::win::KnownFormats();
-  std::vector<const zor::win::FormatAssociation*> wanted;
-  std::vector<const zor::win::FormatAssociation*> unwanted;
+  const auto& formats = zorcrate::win::KnownFormats();
+  std::vector<const zorcrate::win::FormatAssociation*> wanted;
+  std::vector<const zorcrate::win::FormatAssociation*> unwanted;
 
   for (size_t i = 0; i < formats.size(); ++i) {
     if (IsDlgButtonChecked(dialog, CheckBoxId(i)) == BST_CHECKED) {
@@ -69,25 +69,25 @@ std::wstring Apply(HWND dialog) {
     }
   }
 
-  zor::win::RegisterReport registered;
+  zorcrate::win::RegisterReport registered;
   if (!wanted.empty()) {
-    const zor::Status status =
-        zor::win::RegisterFormats(wanted, &registered);
-    if (!status.ok()) return zor::win::Utf8ToWide(status.message());
+    const zorcrate::Status status =
+        zorcrate::win::RegisterFormats(wanted, &registered);
+    if (!status.ok()) return zorcrate::win::Utf8ToWide(status.message());
   }
   if (!unwanted.empty()) {
     // Снятые отменяются и тогда, когда связаны не были: лишние вызовы
     // здесь безвредны, а проверять каждое расширение заново — лишний
     // код ради экономии нескольких обращений к реестру.
-    const zor::Status status = zor::win::UnregisterFormats(unwanted);
-    if (!status.ok()) return zor::win::Utf8ToWide(status.message());
+    const zorcrate::Status status = zorcrate::win::UnregisterFormats(unwanted);
+    if (!status.ok()) return zorcrate::win::Utf8ToWide(status.message());
   }
 
   // Команды в меню Проводника — дело отдельное от значков, но живут в
-  // том же окне: человеку это одна настройка «как Zor встроен в систему».
+  // том же окне: человеку это одна настройка «как Zorcrate встроен в систему».
   const bool menu =
       IsDlgButtonChecked(dialog, IDC_SHELL_MENU) == BST_CHECKED;
-  if (menu != zor::shell::MenuRegistered()) {
+  if (menu != zorcrate::shell::MenuRegistered()) {
     const std::wstring failure = ApplyMenu(dialog, menu);
     if (!failure.empty()) return failure;
   }
@@ -104,12 +104,12 @@ std::wstring Apply(HWND dialog) {
     const std::wstring text =
         L"Эти форматы остались за прежней программой: " + listed +
         L".\n\nДля них выбор сделан в «Параметрах» Windows, и он старше "
-        L"любой записи в реестре. Подделывать его Zor не станет — так "
+        L"любой записи в реестре. Подделывать его Zorcrate не станет — так "
         L"поступают программы, которые потом не выгнать.\n\n"
         L"Открыть «Параметры», чтобы изменить выбор?";
-    if (MessageBoxW(dialog, text.c_str(), L"Zor",
+    if (MessageBoxW(dialog, text.c_str(), L"Zorcrate",
                     MB_YESNO | MB_ICONINFORMATION) == IDYES) {
-      zor::win::OpenDefaultAppsSettings();
+      zorcrate::win::OpenDefaultAppsSettings();
     }
   }
   return std::wstring();
@@ -128,15 +128,15 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
   switch (message) {
     case WM_INITDIALOG: {
       ApplyDialogTheme(dialog);
-      const auto& formats = zor::win::KnownFormats();
+      const auto& formats = zorcrate::win::KnownFormats();
       for (size_t i = 0; i < formats.size(); ++i) {
-        auto state = zor::win::QueryFormat(formats[i]);
+        auto state = zorcrate::win::QueryFormat(formats[i]);
         const bool on = state.ok() && state.value().offered;
         CheckDlgButton(dialog, CheckBoxId(i),
                        on ? BST_CHECKED : BST_UNCHECKED);
       }
       CheckDlgButton(dialog, IDC_SHELL_MENU,
-                     zor::shell::MenuRegistered() ? BST_CHECKED
+                     zorcrate::shell::MenuRegistered() ? BST_CHECKED
                                                   : BST_UNCHECKED);
       return TRUE;
     }
@@ -146,7 +146,7 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
         case IDOK: {
           const std::wstring error = Apply(dialog);
           if (!error.empty()) {
-            MessageBoxW(dialog, error.c_str(), L"Zor",
+            MessageBoxW(dialog, error.c_str(), L"Zorcrate",
                         MB_OK | MB_ICONWARNING);
             return TRUE;   // диалог остаётся открытым
           }
@@ -174,15 +174,15 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
 }  // namespace
 
 bool ShowAssociationsDialog(HWND parent, HINSTANCE instance) {
-  DialogBuilder builder(L"Связать форматы с Zor", 252, 170);
+  DialogBuilder builder(L"Связать форматы с Zorcrate", 252, 170);
 
   builder.AddStatic(
-      L"Отмеченные форматы будут открываться в Zor и получат его значки. "
+      L"Отмеченные форматы будут открываться в Zorcrate и получат его значки. "
       L"Снятая отметка возвращает формат прежней программе — ровно той, "
-      L"что открывала его до Zor.",
+      L"что открывала его до Zorcrate.",
       -1, 12, 8, 228, 36);
 
-  const auto& formats = zor::win::KnownFormats();
+  const auto& formats = zorcrate::win::KnownFormats();
   for (size_t i = 0; i < formats.size(); ++i) {
     const int column = static_cast<int>(i % 3);
     const int row = static_cast<int>(i / 3);
@@ -190,10 +190,10 @@ bool ShowAssociationsDialog(HWND parent, HINSTANCE instance) {
                         14 + column * 76, 52 + row * 16, 70, 12);
   }
 
-  builder.AddCheckBox(L"Команды Zor в контекстном меню Проводника",
+  builder.AddCheckBox(L"Команды Zorcrate в контекстном меню Проводника",
                       IDC_SHELL_MENU, 14, 110, 226, 12);
   builder.AddStatic(
-      L"Пункт «Zor»: открыть, извлечь, добавить в архив. Ставится на всю "
+      L"Пункт «Zorcrate»: открыть, извлечь, добавить в архив. Ставится на всю "
       L"машину, поэтому система спросит права администратора.",
       -1, 24, 124, 216, 20);
 
@@ -203,4 +203,4 @@ bool ShowAssociationsDialog(HWND parent, HINSTANCE instance) {
   return builder.Show(parent, instance, DialogProcedure, 0) == 1;
 }
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

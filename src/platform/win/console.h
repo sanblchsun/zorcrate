@@ -1,4 +1,4 @@
-// zor_console.h — вывод текста в консоль Windows без потери символов.
+// zorcrate_console.h — вывод текста в консоль Windows без потери символов.
 //
 // Проблема, которую решает этот файл: printf/cout выводят через текущую кодовую
 // страницу, и любое имя файла вне неё превращается в "?". Имена внутри архивов
@@ -9,7 +9,7 @@
 
 #include <string>
 
-namespace zor {
+namespace zorcrate {
 
 class Console {
  public:
@@ -51,4 +51,4 @@ class Console {
   bool is_console_ = false;
 };
 
-}  // namespace zor
+}  // namespace zorcrate

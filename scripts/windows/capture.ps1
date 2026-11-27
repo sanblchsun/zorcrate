@@ -12,24 +12,24 @@ $worker = @'
 # Без этого на экране с масштабом 150% система отдаёт нам размеры в
 # уменьшенных точках и снимок выходит растянутой мутью — то есть ровно
 # то, что мы и хотим разглядеть, оказывается не видно.
-Add-Type -Namespace Zor -Name Dpi -MemberDefinition `
+Add-Type -Namespace Zorcrate -Name Dpi -MemberDefinition `
   '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
-[Zor.Dpi]::SetProcessDPIAware() | Out-Null
+[Zorcrate.Dpi]::SetProcessDPIAware() | Out-Null
 
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
-$bmp.Save("C:\zortest\screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
+$bmp.Save("C:\zorcratetest\screen.png", [System.Drawing.Imaging.ImageFormat]::Png)
 $g.Dispose(); $bmp.Dispose()
 '@
 # Метка порядка байт обязательна: без неё PowerShell читает файл как
 # однобайтовый текст.
-[IO.File]::WriteAllText("C:\zortest\capture_worker.ps1", $worker,
+[IO.File]::WriteAllText("C:\zorcratetest\capture_worker.ps1", $worker,
                         [Text.UTF8Encoding]::new($true))
 
-Remove-Item C:\zortest\screen.png -ErrorAction SilentlyContinue
+Remove-Item C:\zorcratetest\screen.png -ErrorAction SilentlyContinue
 
 # Задача выполняется от имени того, кто вошёл за консолью, а не от имени
 # учётной записи, под которой пришло подключение по SSH: если в системе
@@ -44,19 +44,19 @@ if (-not $user) {
   exit 1
 }
 
-schtasks /create /tn ZorCapture /ru $user /it /f /sc once /st 23:59 `
-  /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\zortest\capture_worker.ps1" | Out-Null
-schtasks /run /tn ZorCapture | Out-Null
+schtasks /create /tn ZorcrateCapture /ru $user /it /f /sc once /st 23:59 `
+  /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\zorcratetest\capture_worker.ps1" | Out-Null
+schtasks /run /tn ZorcrateCapture | Out-Null
 
 $waited = 0
-while (-not (Test-Path C:\zortest\screen.png) -and $waited -lt 20) {
+while (-not (Test-Path C:\zorcratetest\screen.png) -and $waited -lt 20) {
   Start-Sleep -Seconds 1
   $waited++
 }
-schtasks /delete /tn ZorCapture /f | Out-Null
+schtasks /delete /tn ZorcrateCapture /f | Out-Null
 
-if (Test-Path C:\zortest\screen.png) {
-  Write-Output ("снимок готов: " + (Get-Item C:\zortest\screen.png).Length + " байт")
+if (Test-Path C:\zorcratetest\screen.png) {
+  Write-Output ("снимок готов: " + (Get-Item C:\zorcratetest\screen.png).Length + " байт")
 } else {
   Write-Output "снимок не получен"
   exit 1

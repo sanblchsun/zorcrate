@@ -11,9 +11,9 @@
 #include <string>
 #include <vector>
 
-#include "zor/format/zip/zip_reader.h"
-#include "zor/format/zip/zip_writer.h"
-#include "zor/io/stream.h"
+#include "zorcrate/format/zip/zip_reader.h"
+#include "zorcrate/format/zip/zip_writer.h"
+#include "zorcrate/io/stream.h"
 
 namespace {
 
@@ -22,21 +22,21 @@ class ArchiveContents {
  public:
   explicit ArchiveContents(const std::vector<uint8_t>& bytes)
       : source_(bytes) {
-    auto archive = zor::zip::Open(&source_, zor::OpenOptions());
+    auto archive = zorcrate::zip::Open(&source_, zorcrate::OpenOptions());
     status_ = archive.status();
     if (!archive.ok()) return;
     reader_ = std::move(archive.value());
 
     for (size_t i = 0; i < reader_->EntryCount(); ++i) {
-      const zor::Entry& entry = reader_->EntryAt(i);
+      const zorcrate::Entry& entry = reader_->EntryAt(i);
       paths_.push_back(entry.path);
 
       if (!entry.has_content()) {
         contents_.emplace_back();
         continue;
       }
-      zor::MemoryWriter out;
-      const zor::Status result = reader_->ExtractOne(i, &out);
+      zorcrate::MemoryWriter out;
+      const zorcrate::Status result = reader_->ExtractOne(i, &out);
       if (!result.ok()) {
         status_ = result;
         contents_.emplace_back();
@@ -46,7 +46,7 @@ class ArchiveContents {
     }
   }
 
-  const zor::Status& status() const { return status_; }
+  const zorcrate::Status& status() const { return status_; }
   size_t count() const { return paths_.size(); }
 
   bool Has(const std::string& path) const {
@@ -60,7 +60,7 @@ class ArchiveContents {
     return std::string();
   }
 
-  const zor::Entry* EntryOf(const std::string& path) const {
+  const zorcrate::Entry* EntryOf(const std::string& path) const {
     if (reader_ == nullptr) return nullptr;
     for (size_t i = 0; i < paths_.size(); ++i) {
       if (paths_[i] == path) return &reader_->EntryAt(i);
@@ -71,9 +71,9 @@ class ArchiveContents {
   const std::vector<std::string>& paths() const { return paths_; }
 
  private:
-  zor::MemoryReader source_;
-  zor::ArchiveReaderPtr reader_;
-  zor::Status status_;
+  zorcrate::MemoryReader source_;
+  zorcrate::ArchiveReaderPtr reader_;
+  zorcrate::Status status_;
   std::vector<std::string> paths_;
   std::vector<std::string> contents_;
 };
@@ -81,14 +81,14 @@ class ArchiveContents {
 // Создаёт архив в памяти и отдаёт его байты.
 class Builder {
  public:
-  explicit Builder(const zor::zip::WriteOptions& options = {}) {
-    auto writer = zor::zip::ZipWriter::Create(&sink_, options);
+  explicit Builder(const zorcrate::zip::WriteOptions& options = {}) {
+    auto writer = zorcrate::zip::ZipWriter::Create(&sink_, options);
     status_ = writer.status();
     if (writer.ok()) writer_ = std::move(writer.value());
   }
 
-  zor::zip::ZipWriter* writer() { return writer_.get(); }
-  const zor::Status& status() const { return status_; }
+  zorcrate::zip::ZipWriter* writer() { return writer_.get(); }
+  const zorcrate::Status& status() const { return status_; }
 
   std::vector<uint8_t> FinishAndTake() {
     if (writer_ != nullptr) status_ = writer_->Finish();
@@ -96,76 +96,76 @@ class Builder {
   }
 
  private:
-  zor::MemoryWriter sink_;
-  std::unique_ptr<zor::zip::ZipWriter> writer_;
-  zor::Status status_;
+  zorcrate::MemoryWriter sink_;
+  std::unique_ptr<zorcrate::zip::ZipWriter> writer_;
+  zorcrate::Status status_;
 };
 
 }  // namespace
 
-ZOR_TEST(ZipWriter_круговая_проверка_простого_архива) {
+ZORCRATE_TEST(ZipWriter_круговая_проверка_простого_архива) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "hello.txt";
 
   const std::string content = "Привет, это содержимое файла";
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
   const auto bytes = builder.FinishAndTake();
-  ZOR_EXPECT_OK(builder.status());
+  ZORCRATE_EXPECT_OK(builder.status());
 
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.count(), size_t{1});
-  ZOR_EXPECT_EQ(archive.ContentOf("hello.txt"), content);
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.count(), size_t{1});
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("hello.txt"), content);
 }
 
-ZOR_TEST(ZipWriter_сжимает_повторяющиеся_данные) {
+ZORCRATE_TEST(ZipWriter_сжимает_повторяющиеся_данные) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "repeat.bin";
 
   // Данные с высокой избыточностью: архив обязан выйти намного меньше.
   const std::string content(200000, 'A');
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
   const auto bytes = builder.FinishAndTake();
 
-  ZOR_EXPECT_TRUE(bytes.size() < content.size() / 100);
+  ZORCRATE_EXPECT_TRUE(bytes.size() < content.size() / 100);
 
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.ContentOf("repeat.bin"), content);
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("repeat.bin"), content);
 }
 
-ZOR_TEST(ZipWriter_уровень_ноль_не_сжимает) {
-  zor::zip::WriteOptions options;
+ZORCRATE_TEST(ZipWriter_уровень_ноль_не_сжимает) {
+  zorcrate::zip::WriteOptions options;
   options.level = 0;
 
   Builder builder(options);
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "stored.bin";
 
   const std::string content(10000, 'B');
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
   const auto bytes = builder.FinishAndTake();
 
   // Без сжатия архив не меньше содержимого.
-  ZOR_EXPECT_TRUE(bytes.size() >= content.size());
+  ZORCRATE_EXPECT_TRUE(bytes.size() >= content.size());
 
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.ContentOf("stored.bin"), content);
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("stored.bin"), content);
 
-  const zor::Entry* entry = archive.EntryOf("stored.bin");
-  ZOR_EXPECT_TRUE(entry != nullptr);
-  if (entry != nullptr) ZOR_EXPECT_EQ(entry->method, std::string("Store"));
+  const zorcrate::Entry* entry = archive.EntryOf("stored.bin");
+  ZORCRATE_EXPECT_TRUE(entry != nullptr);
+  if (entry != nullptr) ZORCRATE_EXPECT_EQ(entry->method, std::string("Store"));
 }
 
-ZOR_TEST(ZipWriter_несжимаемые_данные_не_раздувает) {
+ZORCRATE_TEST(ZipWriter_несжимаемые_данные_не_раздувает) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "noise.bin";
 
   // Псевдослучайные данные: сжать их нельзя, но и увеличивать заметно
@@ -177,86 +177,86 @@ ZOR_TEST(ZipWriter_несжимаемые_данные_не_раздувает) 
     c = static_cast<char>((state >> 16) & 0xFF);
   }
 
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
   const auto bytes = builder.FinishAndTake();
 
   // Накладные расходы не должны превышать процента.
-  ZOR_EXPECT_TRUE(bytes.size() < content.size() + content.size() / 100 + 200);
+  ZORCRATE_EXPECT_TRUE(bytes.size() < content.size() + content.size() / 100 + 200);
 
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.ContentOf("noise.bin"), content);
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("noise.bin"), content);
 }
 
-ZOR_TEST(ZipWriter_пустой_файл) {
+ZORCRATE_TEST(ZipWriter_пустой_файл) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "empty.txt";
 
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, nullptr, 0));
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, nullptr, 0));
   const auto bytes = builder.FinishAndTake();
 
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.count(), size_t{1});
-  ZOR_EXPECT_EQ(archive.ContentOf("empty.txt"), std::string(""));
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.count(), size_t{1});
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("empty.txt"), std::string(""));
 }
 
-ZOR_TEST(ZipWriter_пустой_архив) {
+ZORCRATE_TEST(ZipWriter_пустой_архив) {
   Builder builder;
   const auto bytes = builder.FinishAndTake();
-  ZOR_EXPECT_OK(builder.status());
+  ZORCRATE_EXPECT_OK(builder.status());
 
   // Архив без файлов — допустимый архив, а не ошибка.
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.count(), size_t{0});
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.count(), size_t{0});
 }
 
-ZOR_TEST(ZipWriter_каталоги) {
+ZORCRATE_TEST(ZipWriter_каталоги) {
   Builder builder;
-  zor::zip::EntryRequest directory;
+  zorcrate::zip::EntryRequest directory;
   directory.path = "folder";
-  directory.kind = zor::EntryKind::kDirectory;
-  ZOR_EXPECT_OK(builder.writer()->AddDirectory(directory));
+  directory.kind = zorcrate::EntryKind::kDirectory;
+  ZORCRATE_EXPECT_OK(builder.writer()->AddDirectory(directory));
 
-  zor::zip::EntryRequest file;
+  zorcrate::zip::EntryRequest file;
   file.path = "folder/inside.txt";
   const std::string content = "внутри";
-  ZOR_EXPECT_OK(builder.writer()->AddFile(file, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(file, content.data(),
                                           content.size()));
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.count(), size_t{2});
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.count(), size_t{2});
 
-  const zor::Entry* folder = archive.EntryOf("folder");
-  ZOR_EXPECT_TRUE(folder != nullptr);
-  if (folder != nullptr) ZOR_EXPECT_TRUE(folder->is_dir());
-  ZOR_EXPECT_EQ(archive.ContentOf("folder/inside.txt"), content);
+  const zorcrate::Entry* folder = archive.EntryOf("folder");
+  ZORCRATE_EXPECT_TRUE(folder != nullptr);
+  if (folder != nullptr) ZORCRATE_EXPECT_TRUE(folder->is_dir());
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("folder/inside.txt"), content);
 }
 
-ZOR_TEST(ZipWriter_символическая_ссылка) {
+ZORCRATE_TEST(ZipWriter_символическая_ссылка) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "link.txt";
-  ZOR_EXPECT_OK(builder.writer()->AddSymlink(request, "target.txt"));
+  ZORCRATE_EXPECT_OK(builder.writer()->AddSymlink(request, "target.txt"));
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_OK(archive.status());
 
-  const zor::Entry* entry = archive.EntryOf("link.txt");
-  ZOR_EXPECT_TRUE(entry != nullptr);
+  const zorcrate::Entry* entry = archive.EntryOf("link.txt");
+  ZORCRATE_EXPECT_TRUE(entry != nullptr);
   if (entry != nullptr) {
     // Ссылка обязана остаться ссылкой, а не превратиться в обычный файл.
-    ZOR_EXPECT_TRUE(entry->kind == zor::EntryKind::kSymlink);
+    ZORCRATE_EXPECT_TRUE(entry->kind == zorcrate::EntryKind::kSymlink);
   }
 }
 
-ZOR_TEST(ZipWriter_имена_на_разных_языках) {
+ZORCRATE_TEST(ZipWriter_имена_на_разных_языках) {
   Builder builder;
   const std::vector<std::string> names = {
       "документы/отчёт 2026.docx",
@@ -266,181 +266,181 @@ ZOR_TEST(ZipWriter_имена_на_разных_языках) {
   };
 
   for (const std::string& name : names) {
-    zor::zip::EntryRequest request;
+    zorcrate::zip::EntryRequest request;
     request.path = name;
     const std::string content = "данные для " + name;
-    ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+    ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                             content.size()));
   }
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.count(), names.size());
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.count(), names.size());
 
   for (const std::string& name : names) {
-    ZOR_EXPECT_TRUE(archive.Has(name));
-    ZOR_EXPECT_EQ(archive.ContentOf(name), "данные для " + name);
+    ZORCRATE_EXPECT_TRUE(archive.Has(name));
+    ZORCRATE_EXPECT_EQ(archive.ContentOf(name), "данные для " + name);
   }
 }
 
-ZOR_TEST(ZipWriter_приводит_путь_к_допустимому_виду) {
+ZORCRATE_TEST(ZipWriter_приводит_путь_к_допустимому_виду) {
   Builder builder;
 
   // Обратные слэши, ведущий слэш и повторные разделители недопустимы
   // в архиве и должны исправляться при записи.
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "/dir\\\\sub//file.txt";
   const std::string content = "x";
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_TRUE(archive.Has("dir/sub/file.txt"));
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_TRUE(archive.Has("dir/sub/file.txt"));
 }
 
-ZOR_TEST(ZipWriter_сохраняет_время) {
+ZORCRATE_TEST(ZipWriter_сохраняет_время) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "dated.txt";
 
-  zor::Timestamp stamp;
+  zorcrate::Timestamp stamp;
   stamp.unix_seconds = 1700000000;   // 2023-11-14 22:13:20 UTC
   request.modified = stamp;
 
   const std::string content = "x";
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_OK(archive.status());
 
-  const zor::Entry* entry = archive.EntryOf("dated.txt");
-  ZOR_EXPECT_TRUE(entry != nullptr);
+  const zorcrate::Entry* entry = archive.EntryOf("dated.txt");
+  ZORCRATE_EXPECT_TRUE(entry != nullptr);
   if (entry != nullptr && entry->modified) {
     // Время пишется и в метку DOS, и в дополнительное поле; читается поле,
     // поэтому значение восстанавливается точно, без округления до двух
     // секунд.
-    ZOR_EXPECT_EQ(entry->modified->unix_seconds, int64_t{1700000000});
+    ZORCRATE_EXPECT_EQ(entry->modified->unix_seconds, int64_t{1700000000});
   }
 }
 
-ZOR_TEST(ZipWriter_сохраняет_права_POSIX) {
+ZORCRATE_TEST(ZipWriter_сохраняет_права_POSIX) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "script.sh";
   request.unix_mode = 0100755u;   // обычный файл с правом запуска
 
   const std::string content = "#!/bin/sh\n";
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_OK(archive.status());
 
-  const zor::Entry* entry = archive.EntryOf("script.sh");
-  ZOR_EXPECT_TRUE(entry != nullptr);
+  const zorcrate::Entry* entry = archive.EntryOf("script.sh");
+  ZORCRATE_EXPECT_TRUE(entry != nullptr);
   if (entry != nullptr && entry->unix_mode) {
     // Право запуска нельзя терять: иначе распакованный скрипт не запустится.
-    ZOR_EXPECT_EQ(*entry->unix_mode & 0777u, 0755u);
+    ZORCRATE_EXPECT_EQ(*entry->unix_mode & 0777u, 0755u);
   }
 }
 
-ZOR_TEST(ZipWriter_комментарий_архива) {
-  zor::zip::WriteOptions options;
+ZORCRATE_TEST(ZipWriter_комментарий_архива) {
+  zorcrate::zip::WriteOptions options;
   options.comment = "Комментарий к архиву на русском";
 
   Builder builder(options);
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "file.txt";
   const std::string content = "x";
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
 
   const auto bytes = builder.FinishAndTake();
 
-  zor::MemoryReader source(bytes);
-  auto archive = zor::zip::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(bytes);
+  auto archive = zorcrate::zip::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (archive.ok()) {
-    ZOR_EXPECT_EQ(archive.value()->info().comment, options.comment);
+    ZORCRATE_EXPECT_EQ(archive.value()->info().comment, options.comment);
   }
 }
 
-ZOR_TEST(ZipWriter_комментарий_элемента) {
+ZORCRATE_TEST(ZipWriter_комментарий_элемента) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "file.txt";
   request.comment = "пояснение к файлу";
   const std::string content = "x";
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_OK(archive.status());
 
-  const zor::Entry* entry = archive.EntryOf("file.txt");
-  ZOR_EXPECT_TRUE(entry != nullptr);
+  const zorcrate::Entry* entry = archive.EntryOf("file.txt");
+  ZORCRATE_EXPECT_TRUE(entry != nullptr);
   if (entry != nullptr) {
-    ZOR_EXPECT_EQ(entry->comment, std::string("пояснение к файлу"));
+    ZORCRATE_EXPECT_EQ(entry->comment, std::string("пояснение к файлу"));
   }
 }
 
-ZOR_TEST(ZipWriter_много_элементов) {
+ZORCRATE_TEST(ZipWriter_много_элементов) {
   Builder builder;
   constexpr size_t kCount = 500;
 
   for (size_t i = 0; i < kCount; ++i) {
-    zor::zip::EntryRequest request;
+    zorcrate::zip::EntryRequest request;
     request.path = "file" + std::to_string(i) + ".txt";
     const std::string content = "содержимое " + std::to_string(i);
-    ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+    ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                             content.size()));
   }
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.count(), kCount);
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.count(), kCount);
 
   // Выборочно проверяем содержимое: смещения в оглавлении должны вести
   // к правильным данным.
-  ZOR_EXPECT_EQ(archive.ContentOf("file0.txt"), std::string("содержимое 0"));
-  ZOR_EXPECT_EQ(archive.ContentOf("file250.txt"),
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("file0.txt"), std::string("содержимое 0"));
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("file250.txt"),
                 std::string("содержимое 250"));
-  ZOR_EXPECT_EQ(archive.ContentOf("file499.txt"),
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("file499.txt"),
                 std::string("содержимое 499"));
 }
 
-ZOR_TEST(ZipWriter_принудительный_ZIP64) {
-  zor::zip::WriteOptions options;
+ZORCRATE_TEST(ZipWriter_принудительный_ZIP64) {
+  zorcrate::zip::WriteOptions options;
   options.force_zip64 = true;
 
   Builder builder(options);
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "zip64.txt";
   const std::string content = "данные в архиве ZIP64";
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
-  ZOR_EXPECT_EQ(archive.ContentOf("zip64.txt"), content);
+  ZORCRATE_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("zip64.txt"), content);
 }
 
-ZOR_TEST(ZipWriter_данные_разных_размеров) {
+ZORCRATE_TEST(ZipWriter_данные_разных_размеров) {
   // Размеры вокруг границ буферов и окна сжатия.
   for (const size_t size : {size_t{1}, size_t{2}, size_t{3}, size_t{258},
                             size_t{32767}, size_t{32768}, size_t{32769},
                             size_t{65536}, size_t{100000}}) {
     Builder builder;
-    zor::zip::EntryRequest request;
+    zorcrate::zip::EntryRequest request;
     request.path = "data.bin";
 
     std::string content(size, '\0');
@@ -450,79 +450,79 @@ ZOR_TEST(ZipWriter_данные_разных_размеров) {
       c = static_cast<char>((state >> 16) & 0xFF);
     }
 
-    ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+    ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                             content.size()));
     const auto bytes = builder.FinishAndTake();
 
     ArchiveContents archive(bytes);
-    ZOR_EXPECT_OK(archive.status());
-    ZOR_EXPECT_EQ(archive.ContentOf("data.bin").size(), size);
-    ZOR_EXPECT_TRUE(archive.ContentOf("data.bin") == content);
+    ZORCRATE_EXPECT_OK(archive.status());
+    ZORCRATE_EXPECT_EQ(archive.ContentOf("data.bin").size(), size);
+    ZORCRATE_EXPECT_TRUE(archive.ContentOf("data.bin") == content);
   }
 }
 
-ZOR_TEST(ZipWriter_уровень_вне_диапазона_отвергается) {
-  zor::MemoryWriter sink;
-  zor::zip::WriteOptions options;
+ZORCRATE_TEST(ZipWriter_уровень_вне_диапазона_отвергается) {
+  zorcrate::MemoryWriter sink;
+  zorcrate::zip::WriteOptions options;
   options.level = 15;
 
-  auto writer = zor::zip::ZipWriter::Create(&sink, options);
-  ZOR_EXPECT_ERROR(writer.status(), zor::Error::kInvalidArgument);
+  auto writer = zorcrate::zip::ZipWriter::Create(&sink, options);
+  ZORCRATE_EXPECT_ERROR(writer.status(), zorcrate::Error::kInvalidArgument);
 }
 
-ZOR_TEST(ZipWriter_пустое_имя_отвергается) {
+ZORCRATE_TEST(ZipWriter_пустое_имя_отвергается) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "///";   // после приведения ничего не остаётся
 
   const std::string content = "x";
-  ZOR_EXPECT_ERROR(
+  ZORCRATE_EXPECT_ERROR(
       builder.writer()->AddFile(request, content.data(), content.size()),
-      zor::Error::kInvalidArgument);
+      zorcrate::Error::kInvalidArgument);
 }
 
-ZOR_TEST(ZipWriter_после_завершения_не_принимает_элементы) {
+ZORCRATE_TEST(ZipWriter_после_завершения_не_принимает_элементы) {
   Builder builder;
-  zor::zip::EntryRequest request;
+  zorcrate::zip::EntryRequest request;
   request.path = "file.txt";
   const std::string content = "x";
-  ZOR_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(request, content.data(),
                                           content.size()));
-  ZOR_EXPECT_OK(builder.writer()->Finish());
+  ZORCRATE_EXPECT_OK(builder.writer()->Finish());
 
-  ZOR_EXPECT_ERROR(
+  ZORCRATE_EXPECT_ERROR(
       builder.writer()->AddFile(request, content.data(), content.size()),
-      zor::Error::kInvalidArgument);
+      zorcrate::Error::kInvalidArgument);
 }
 
-ZOR_TEST(ZipWriter_разные_уровни_для_разных_элементов) {
+ZORCRATE_TEST(ZipWriter_разные_уровни_для_разных_элементов) {
   Builder builder;
 
   // Уже сжатые файлы незачем сжимать повторно: уровень задаётся отдельно.
-  zor::zip::EntryRequest compressed;
+  zorcrate::zip::EntryRequest compressed;
   compressed.path = "text.txt";
   compressed.level = 9;
   const std::string text(50000, 'T');
-  ZOR_EXPECT_OK(builder.writer()->AddFile(compressed, text.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(compressed, text.data(),
                                           text.size()));
 
-  zor::zip::EntryRequest stored;
+  zorcrate::zip::EntryRequest stored;
   stored.path = "already.jpg";
   stored.level = 0;
   const std::string binary(5000, 'J');
-  ZOR_EXPECT_OK(builder.writer()->AddFile(stored, binary.data(),
+  ZORCRATE_EXPECT_OK(builder.writer()->AddFile(stored, binary.data(),
                                           binary.size()));
 
   const auto bytes = builder.FinishAndTake();
   ArchiveContents archive(bytes);
-  ZOR_EXPECT_OK(archive.status());
+  ZORCRATE_EXPECT_OK(archive.status());
 
-  ZOR_EXPECT_EQ(archive.ContentOf("text.txt"), text);
-  ZOR_EXPECT_EQ(archive.ContentOf("already.jpg"), binary);
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("text.txt"), text);
+  ZORCRATE_EXPECT_EQ(archive.ContentOf("already.jpg"), binary);
 
-  const zor::Entry* stored_entry = archive.EntryOf("already.jpg");
-  ZOR_EXPECT_TRUE(stored_entry != nullptr);
+  const zorcrate::Entry* stored_entry = archive.EntryOf("already.jpg");
+  ZORCRATE_EXPECT_TRUE(stored_entry != nullptr);
   if (stored_entry != nullptr) {
-    ZOR_EXPECT_EQ(stored_entry->method, std::string("Store"));
+    ZORCRATE_EXPECT_EQ(stored_entry->method, std::string("Store"));
   }
 }

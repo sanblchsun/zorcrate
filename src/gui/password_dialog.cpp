@@ -5,12 +5,12 @@
 #include "platform/win/fs.h"
 #include "resource.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 namespace {
 
 // Сообщение окну-посреднику: «спроси пароль в своём потоке».
 constexpr UINT kAskPasswordMessage = WM_APP + 1;
-constexpr wchar_t kBridgeClass[] = L"ZorPasswordBridge";
+constexpr wchar_t kBridgeClass[] = L"ZorcratePasswordBridge";
 
 // Что передаётся посреднику и что он возвращает.
 struct AskPasswordCall {
@@ -85,7 +85,7 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
           const std::wstring typed = GetText(dialog, IDC_ASK_PASSWORD);
           if (typed.empty()) {
             MessageBoxW(dialog, L"Введите пароль или нажмите «Отмена».",
-                        L"Zor", MB_OK | MB_ICONINFORMATION);
+                        L"Zorcrate", MB_OK | MB_ICONINFORMATION);
             SetFocus(GetDlgItem(dialog, IDC_ASK_PASSWORD));
             return TRUE;
           }
@@ -187,7 +187,7 @@ bool ShowPasswordDialog(HWND parent, HINSTANCE instance,
                 (L"Не удалось открыть окно ввода пароля.\nКод Windows: " +
                  std::to_wstring(error))
                     .c_str(),
-                L"Zor", MB_OK | MB_ICONERROR);
+                L"Zorcrate", MB_OK | MB_ICONERROR);
     return false;
   }
   return result == IDOK;
@@ -252,4 +252,4 @@ void GuiPasswordProvider::Forget() {
   refused_ = false;
 }
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

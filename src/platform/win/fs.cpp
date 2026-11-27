@@ -4,7 +4,7 @@
 
 #include <algorithm>
 
-namespace zor::win {
+namespace zorcrate::win {
 namespace {
 
 constexpr wchar_t kExtendedPrefix[] = L"\\\\?\\";
@@ -485,4 +485,4 @@ Result<std::vector<FileInfo>> ListDirectoryRecursive(
   return result;
 }
 
-}  // namespace zor::win
+}  // namespace zorcrate::win

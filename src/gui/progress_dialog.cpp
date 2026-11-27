@@ -9,7 +9,7 @@
 #include "theme.h"
 #include "resource.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 namespace {
 
 constexpr UINT_PTR kTimerId = 1;
@@ -106,7 +106,7 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
         const int percent = permille / 10;
         SetWindowTextW(dialog,
                        (std::to_wstring(percent) + L"% — " +
-                        std::wstring(L"Zor"))
+                        std::wstring(L"Zorcrate"))
                            .c_str());
       }
 
@@ -246,4 +246,4 @@ Status RunWithProgress(HWND parent, HINSTANCE instance,
   return state.result;
 }
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

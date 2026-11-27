@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Создаёт таблицы однобайтовых кодировок для src/zor/codec/charset_tables.inc
+"""Создаёт таблицы однобайтовых кодировок для src/zorcrate/codec/charset_tables.inc
 
 Таблицы берутся из кодеков Python, а не переписываются вручную: 128
 значений на кодировку — слишком много, чтобы не ошибиться, а ошибка
 проявится только на архиве с именем, содержащим конкретный символ.
 
-    scripts/generate-charset-tables.py > src/zor/codec/charset_tables.inc
+    scripts/generate-charset-tables.py > src/zorcrate/codec/charset_tables.inc
 """
 
 import sys

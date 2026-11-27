@@ -5,13 +5,13 @@
 # разработчика:
 #
 #   scripts/windows/vm.sh script tests/windows/make-cab-samples.ps1
-#   scripts/windows/vm.sh get C:/zortest/cab/MSZIP.cab образцы/MSZIP.cab
-#   scripts/verify-cab.py build-native/zor_probe образцы/MSZIP.cab
+#   scripts/windows/vm.sh get C:/zorcratetest/cab/MSZIP.cab образцы/MSZIP.cab
+#   scripts/verify-cab.py build-native/zorcrate_probe образцы/MSZIP.cab
 
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$root = "C:\zortest\cab"
+$root = "C:\zorcratetest\cab"
 Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$root\src" | Out-Null
 
@@ -30,7 +30,7 @@ Set-Content "$root\src\big.txt" -Value ("Строка для проверки п
 # x86, которым LZX улучшает сжатие исполняемых файлов. На тексте эта ветка
 # распаковщика не работает вовсе и осталась бы непроверенной.
 Copy-Item C:\Windows\System32\notepad.exe "$root\src\notepad.exe" -ErrorAction SilentlyContinue
-Copy-Item C:\zortest\zor.exe "$root\src\zor.exe" -ErrorAction SilentlyContinue
+Copy-Item C:\zorcratetest\zorcrate.exe "$root\src\zorcrate.exe" -ErrorAction SilentlyContinue
 
 # Размер окна LZX задаётся отдельно и меняет разбивку расстояний: у
 # каждого размера своя таблица позиционных ячеек.

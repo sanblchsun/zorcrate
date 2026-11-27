@@ -8,7 +8,7 @@
 
     cmake -B build-release -DCMAKE_BUILD_TYPE=Release
     cmake --build build-release -j
-    scripts/benchmark-inflate.py build-release/zor_inflate_tool
+    scripts/benchmark-inflate.py build-release/zorcrate_inflate_tool
 """
 
 import os
@@ -79,7 +79,7 @@ def main():
     print(f"zlib в системе: {zlib.ZLIB_RUNTIME_VERSION}")
     print()
     header = (f"{'данные':16} {'размер':>9} {'сжатие':>8} "
-              f"{'Zor':>11} {'zlib':>11} {'итог':>10}")
+              f"{'Zorcrate':>11} {'zlib':>11} {'итог':>10}")
     print(header)
     print("-" * len(header))
 

@@ -1,15 +1,15 @@
-// uninstall_main.cpp — удаление Zor.
+// uninstall_main.cpp — удаление Zorcrate.
 //
-//   zor-uninstall.exe            спросить и удалить
-//   zor-uninstall.exe /silent    удалить без вопросов
-//   zor-uninstall.exe /stage2 …  внутреннее: снос из временного каталога
+//   zorcrate-uninstall.exe            спросить и удалить
+//   zorcrate-uninstall.exe /silent    удалить без вопросов
+//   zorcrate-uninstall.exe /stage2 …  внутреннее: снос из временного каталога
 //
-// Отдельная маленькая программа, а не довод у zor.exe, по трём причинам.
+// Отдельная маленькая программа, а не довод у zorcrate.exe, по трём причинам.
 // В списке установленных программ должна стоять ссылка на что-то, что
 // умеет ровно удаление, иначе кнопка «Удалить» запускает архиватор.
 // Удалить саму себя на ходу нельзя — запущенный файл занят, — поэтому
 // программа копируется в каталог временных файлов и доделывает работу
-// оттуда; делать так с zor.exe значило бы рисковать настоящей программой.
+// оттуда; делать так с zorcrate.exe значило бы рисковать настоящей программой.
 // И наконец, порядок снятия записей тот же, что при установке, но в
 // обратную сторону: сначала записи текущего пользователя, потом машинные
 // с правами администратора. Ветвь реестра у процесса с правами другая, и
@@ -29,7 +29,7 @@
 
 namespace {
 
-using zor::win::InstallScope;
+using zorcrate::win::InstallScope;
 
 enum : int {
   kExitOk = 0,
@@ -91,8 +91,8 @@ Arguments ParseArguments() {
 void Locate(Arguments* arguments) {
   if (!arguments->directory.empty() && arguments->scope_given) return;
 
-  zor::win::Installation found;
-  if (zor::win::FindInstallation(&found)) {
+  zorcrate::win::Installation found;
+  if (zorcrate::win::FindInstallation(&found)) {
     if (arguments->directory.empty()) arguments->directory = found.directory;
     if (!arguments->scope_given) {
       arguments->scope = found.scope;
@@ -102,14 +102,14 @@ void Locate(Arguments* arguments) {
   }
 
   if (arguments->directory.empty()) {
-    arguments->directory = zor::win::ProgramDirectory();
+    arguments->directory = zorcrate::win::ProgramDirectory();
   }
   if (!arguments->scope_given) {
     // Под Program Files без прав всё равно ничего не удалить, значит это
     // установка для всех; остальное — своя.
     const std::wstring machine =
-        zor::win::DefaultDirectory(InstallScope::kAllUsers);
-    const std::wstring parent = zor::win::ParentDirectory(machine);
+        zorcrate::win::DefaultDirectory(InstallScope::kAllUsers);
+    const std::wstring parent = zorcrate::win::ParentDirectory(machine);
     arguments->scope = StartsWith(arguments->directory, parent.c_str())
                            ? InstallScope::kAllUsers
                            : InstallScope::kCurrentUser;
@@ -129,60 +129,60 @@ std::wstring StageArguments(const Arguments& arguments, bool elevated) {
 // Записи текущего пользователя. Снимаются до повышения прав: у процесса
 // с правами ветвь пользователя уже другая.
 void RemoveUserRecords(std::vector<std::wstring>* problems) {
-  std::vector<const zor::win::FormatAssociation*> formats;
-  for (const zor::win::FormatAssociation& format : zor::win::KnownFormats()) {
+  std::vector<const zorcrate::win::FormatAssociation*> formats;
+  for (const zorcrate::win::FormatAssociation& format : zorcrate::win::KnownFormats()) {
     formats.push_back(&format);
   }
-  const zor::Status status = zor::win::UnregisterFormats(formats);
+  const zorcrate::Status status = zorcrate::win::UnregisterFormats(formats);
   if (!status.ok()) {
     problems->push_back(L"связь расширений: " +
-                        zor::win::Utf8ToWide(status.message()));
+                        zorcrate::win::Utf8ToWide(status.message()));
   }
 
-  const zor::Status shortcut =
-      zor::win::RemoveStartMenuShortcut(InstallScope::kCurrentUser);
+  const zorcrate::Status shortcut =
+      zorcrate::win::RemoveStartMenuShortcut(InstallScope::kCurrentUser);
   if (!shortcut.ok()) {
-    problems->push_back(zor::win::Utf8ToWide(shortcut.message()));
+    problems->push_back(zorcrate::win::Utf8ToWide(shortcut.message()));
   }
 }
 
 // Записи всей машины и сами файлы.
 void RemoveMachineRecords(const Arguments& arguments,
-                          zor::win::RemovalReport* report,
+                          zorcrate::win::RemovalReport* report,
                           std::vector<std::wstring>* problems) {
-  if (zor::shell::MenuRegistered()) {
-    const zor::Status status = zor::shell::UnregisterMenu();
+  if (zorcrate::shell::MenuRegistered()) {
+    const zorcrate::Status status = zorcrate::shell::UnregisterMenu();
     if (!status.ok()) {
       problems->push_back(L"команды меню: " +
-                          zor::win::Utf8ToWide(status.message()));
+                          zorcrate::win::Utf8ToWide(status.message()));
     }
   }
 
-  const zor::Status record = zor::win::UnregisterInstallation(arguments.scope);
-  if (!record.ok()) problems->push_back(zor::win::Utf8ToWide(record.message()));
+  const zorcrate::Status record = zorcrate::win::UnregisterInstallation(arguments.scope);
+  if (!record.ok()) problems->push_back(zorcrate::win::Utf8ToWide(record.message()));
 
-  const zor::Status shortcut =
-      zor::win::RemoveStartMenuShortcut(arguments.scope);
+  const zorcrate::Status shortcut =
+      zorcrate::win::RemoveStartMenuShortcut(arguments.scope);
   if (!shortcut.ok()) {
-    problems->push_back(zor::win::Utf8ToWide(shortcut.message()));
+    problems->push_back(zorcrate::win::Utf8ToWide(shortcut.message()));
   }
 
-  const zor::Status files =
-      zor::win::DeleteInstalledFiles(arguments.directory, report);
-  if (!files.ok()) problems->push_back(zor::win::Utf8ToWide(files.message()));
+  const zorcrate::Status files =
+      zorcrate::win::DeleteInstalledFiles(arguments.directory, report);
+  if (!files.ok()) problems->push_back(zorcrate::win::Utf8ToWide(files.message()));
 
-  zor::win::NotifyShellOfRegistryChange();
+  zorcrate::win::NotifyShellOfRegistryChange();
 }
 
-std::wstring Describe(const zor::win::RemovalReport& report,
+std::wstring Describe(const zorcrate::win::RemovalReport& report,
                       const std::vector<std::wstring>& problems) {
-  std::wstring text = L"Zor удалён.";
+  std::wstring text = L"Zorcrate удалён.";
   if (!report.busy.empty()) {
     // Занятые файлы каталог программы уже не держат: он убран. Но
     // сказать о них всё равно надо — файл ещё существует, и человек
     // вправе знать, где он и когда исчезнет.
     text += L"\n\nБыли заняты другим процессом (обычно Проводником):";
-    for (const zor::win::BusyFile& busy : report.busy) {
+    for (const zorcrate::win::BusyFile& busy : report.busy) {
       text += L"\n" + busy.path;
       if (busy.moved_to.empty()) {
         text += busy.at_reboot
@@ -213,7 +213,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   Arguments arguments = ParseArguments();
   if (arguments.bad) {
     if (!arguments.silent) {
-      MessageBoxW(nullptr, arguments.complaint.c_str(), L"Удаление Zor",
+      MessageBoxW(nullptr, arguments.complaint.c_str(), L"Удаление Zorcrate",
                   MB_OK | MB_ICONWARNING);
     }
     return kExitBadArguments;
@@ -222,7 +222,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
   if (arguments.directory.empty()) {
     if (!arguments.silent) {
-      MessageBoxW(nullptr, L"Zor не найден: удалять нечего.", L"Удаление Zor",
+      MessageBoxW(nullptr, L"Zorcrate не найден: удалять нечего.", L"Удаление Zorcrate",
                   MB_OK | MB_ICONINFORMATION);
     }
     return kExitFailed;
@@ -234,8 +234,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   if (!arguments.stage2) {
     if (!arguments.silent) {
       const std::wstring question =
-          L"Удалить Zor из " + arguments.directory + L"?";
-      if (MessageBoxW(nullptr, question.c_str(), L"Удаление Zor",
+          L"Удалить Zorcrate из " + arguments.directory + L"?";
+      if (MessageBoxW(nullptr, question.c_str(), L"Удаление Zorcrate",
                       MB_YESNO | MB_ICONQUESTION) != IDYES) {
         return kExitCancelled;
       }
@@ -249,16 +249,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!problems.empty() && !arguments.silent) {
       std::wstring text = L"Не сняты записи текущего пользователя:";
       for (const std::wstring& problem : problems) text += L"\n" + problem;
-      MessageBoxW(nullptr, text.c_str(), L"Удаление Zor",
+      MessageBoxW(nullptr, text.c_str(), L"Удаление Zorcrate",
                   MB_OK | MB_ICONWARNING);
     }
 
-    const zor::Status relaunch =
-        zor::win::RelaunchFromTemp(StageArguments(arguments, false));
+    const zorcrate::Status relaunch =
+        zorcrate::win::RelaunchFromTemp(StageArguments(arguments, false));
     if (!relaunch.ok()) {
       if (!arguments.silent) {
-        const std::wstring message = zor::win::Utf8ToWide(relaunch.message());
-        MessageBoxW(nullptr, message.c_str(), L"Удаление Zor",
+        const std::wstring message = zorcrate::win::Utf8ToWide(relaunch.message());
+        MessageBoxW(nullptr, message.c_str(), L"Удаление Zorcrate",
                     MB_OK | MB_ICONWARNING);
       }
       return kExitFailed;
@@ -269,35 +269,35 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   // ----------------------------------------------------------------------
   // Второй проход: из временного каталога
   // ----------------------------------------------------------------------
-  if (arguments.scope == InstallScope::kAllUsers && !zor::win::Elevated()) {
-    auto code = zor::win::RunElevated(zor::win::ExecutablePath(),
+  if (arguments.scope == InstallScope::kAllUsers && !zorcrate::win::Elevated()) {
+    auto code = zorcrate::win::RunElevated(zorcrate::win::ExecutablePath(),
                                       StageArguments(arguments, true), nullptr);
-    zor::win::DeleteSelfLater();
+    zorcrate::win::DeleteSelfLater();
     if (!code.ok()) {
       if (!arguments.silent) {
         const std::wstring message =
-            zor::win::Utf8ToWide(code.status().message());
-        MessageBoxW(nullptr, message.c_str(), L"Удаление Zor",
+            zorcrate::win::Utf8ToWide(code.status().message());
+        MessageBoxW(nullptr, message.c_str(), L"Удаление Zorcrate",
                     MB_OK | MB_ICONWARNING);
       }
-      return code.status().code() == zor::Error::kCancelled ? kExitCancelled
+      return code.status().code() == zorcrate::Error::kCancelled ? kExitCancelled
                                                             : kExitFailed;
     }
     return static_cast<int>(code.value());
   }
 
-  zor::win::RemovalReport report;
+  zorcrate::win::RemovalReport report;
   std::vector<std::wstring> problems;
   RemoveMachineRecords(arguments, &report, &problems);
 
   // Копию из временного каталога удаляет только тот проход, который не
   // был перезапущен с правами: иначе один процесс стирал бы файл,
   // которым ещё пользуется другой.
-  if (!arguments.elevated) zor::win::DeleteSelfLater();
+  if (!arguments.elevated) zorcrate::win::DeleteSelfLater();
 
   if (!arguments.silent) {
     const std::wstring text = Describe(report, problems);
-    MessageBoxW(nullptr, text.c_str(), L"Удаление Zor",
+    MessageBoxW(nullptr, text.c_str(), L"Удаление Zorcrate",
                 MB_OK | (problems.empty() ? MB_ICONINFORMATION
                                           : MB_ICONWARNING));
   }

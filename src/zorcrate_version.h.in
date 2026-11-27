@@ -1,0 +1,17 @@
+// zorcrate_version.h — номер версии, подставляемый при настройке сборки.
+//
+// Один источник на всё: сведения о версии внутри исполняемых файлов,
+// строка в окне «О программе», запись в списке установленных программ,
+// имена файлов поставки. Пока номер был вписан в каждое из этих мест
+// руками, они и расходились.
+//
+// Правится он в одном месте — в project(VERSION) в CMakeLists.txt.
+
+#pragma once
+
+namespace zorcrate {
+
+inline constexpr char kZorcrateVersion[] = "@PROJECT_VERSION@";
+inline constexpr wchar_t kZorcrateVersionWide[] = L"@PROJECT_VERSION@";
+
+}  // namespace zorcrate

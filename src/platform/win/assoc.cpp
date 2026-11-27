@@ -10,22 +10,22 @@
 #include "platform/win/icon_ids.h"
 #include "platform/win/registry.h"
 
-namespace zor::win {
+namespace zorcrate::win {
 namespace {
 
 // Всё пишется в ветвь текущего пользователя: прав администратора не
 // нужно, а настройки остальных не затрагиваются.
 constexpr wchar_t kClasses[] = L"Software\\Classes\\";
 constexpr wchar_t kApplication[] =
-    L"Software\\Classes\\Applications\\zor-gui.exe";
-constexpr wchar_t kCapabilities[] = L"Software\\Zor\\Capabilities";
+    L"Software\\Classes\\Applications\\zorcrate-gui.exe";
+constexpr wchar_t kCapabilities[] = L"Software\\Zorcrate\\Capabilities";
 constexpr wchar_t kRegistered[] = L"Software\\RegisteredApplications";
-constexpr wchar_t kAppName[] = L"Zor";
+constexpr wchar_t kAppName[] = L"Zorcrate";
 // Прежние назначения расширений: по значению на расширение, имя
 // значения — само расширение. Наличие значения означает, что назначение
-// менял Zor; пустая строка — что до него расширение в этой ветви не
+// менял Zorcrate; пустая строка — что до него расширение в этой ветви не
 // было назначено никому.
-constexpr wchar_t kBackup[] = L"Software\\Zor\\Associations";
+constexpr wchar_t kBackup[] = L"Software\\Zorcrate\\Associations";
 
 std::wstring IconReference(const std::wstring& gui, int icon) {
   // Отрицательное число — номер ресурса, а не порядковый номер значка
@@ -66,7 +66,7 @@ std::wstring AssignedType(const FormatAssociation& format) {
     return type;
   }
   type.clear();
-  ZOR_UNUSED_OK(
+  ZORCRATE_UNUSED_OK(
       RegGetString(HKEY_CLASSES_ROOT, format.extension, nullptr, &type));
   return type;
 }
@@ -98,7 +98,7 @@ bool IsClaimed(const FormatAssociation& format) {
 // вернуть мы можем только своё.
 std::wstring OwnAssignedType(const FormatAssociation& format) {
   std::wstring type;
-  ZOR_UNUSED_OK(RegGetString(HKEY_CURRENT_USER,
+  ZORCRATE_UNUSED_OK(RegGetString(HKEY_CURRENT_USER,
                              std::wstring(kClasses) + format.extension, nullptr,
                              &type));
   return type;
@@ -123,17 +123,17 @@ bool CommandPointsAt(const std::wstring& command, const std::wstring& path) {
 // от пути, поэтому переписываются целиком при каждом обращении —
 // программу могли перенести или переустановить в другой каталог.
 Status WriteApplicationRecords(const std::wstring& path) {
-  ZOR_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationName", kAppName));
-  ZOR_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationDescription",
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationName", kAppName));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(kCapabilities, L"ApplicationDescription",
                                L"Простой бесплатный архиватор"));
-  ZOR_RETURN_IF_ERROR(
-      RegSetString(kCapabilities, L"ApplicationIcon", IconReference(path, IDI_ZOR)));
-  ZOR_RETURN_IF_ERROR(RegSetString(kRegistered, kAppName, kCapabilities));
+  ZORCRATE_RETURN_IF_ERROR(
+      RegSetString(kCapabilities, L"ApplicationIcon", IconReference(path, IDI_ZORCRATE)));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(kRegistered, kAppName, kCapabilities));
 
-  ZOR_RETURN_IF_ERROR(RegSetString(kApplication, L"FriendlyAppName", kAppName));
-  ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) + L"\\DefaultIcon",
-                               nullptr, IconReference(path, IDI_ZOR)));
-  ZOR_RETURN_IF_ERROR(RegSetString(
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(kApplication, L"FriendlyAppName", kAppName));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) + L"\\DefaultIcon",
+                               nullptr, IconReference(path, IDI_ZORCRATE)));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(
       std::wstring(kApplication) + L"\\shell\\open\\command", nullptr,
       OpenCommand(path)));
   return Status::Ok();
@@ -143,30 +143,30 @@ Status WriteApplicationRecords(const std::wstring& path) {
 // командой открытия, плюс строка в списке «Открыть с помощью».
 //
 // Назначения расширения здесь нет и быть не должно. Эти записи сами по
-// себе ничего не отнимают: они описывают, чем Zor может открыть файл, а
+// себе ничего не отнимают: они описывают, чем Zorcrate может открыть файл, а
 // не чем тот открывается. Поэтому их и можно переписывать при обновлении
 // программы, не спрашивая ни о чём заново.
 Status WriteFormatRecords(const std::wstring& path,
                           const FormatAssociation& format) {
   const std::wstring progid = std::wstring(kClasses) + format.progid;
-  ZOR_RETURN_IF_ERROR(RegSetString(progid, nullptr, format.title));
-  ZOR_RETURN_IF_ERROR(RegSetString(progid, L"FriendlyTypeName", format.title));
-  ZOR_RETURN_IF_ERROR(RegSetString(progid + L"\\DefaultIcon", nullptr,
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(progid, nullptr, format.title));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(progid, L"FriendlyTypeName", format.title));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(progid + L"\\DefaultIcon", nullptr,
                                IconReference(path, format.icon)));
-  ZOR_RETURN_IF_ERROR(RegSetString(progid + L"\\shell\\open\\command", nullptr,
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(progid + L"\\shell\\open\\command", nullptr,
                                OpenCommand(path)));
 
-  // Zor в списке «Открыть с помощью» для этого расширения. Нужно и
+  // Zorcrate в списке «Открыть с помощью» для этого расширения. Нужно и
   // тогда, когда расширение достанется нам целиком: из этого списка
   // человек выбирает, чем открыть файл в обход назначенного типа.
-  ZOR_RETURN_IF_ERROR(
+  ZORCRATE_RETURN_IF_ERROR(
       RegSetString(std::wstring(kClasses) + format.extension +
                    L"\\OpenWithProgids",
                format.progid, L""));
-  ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) +
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(std::wstring(kApplication) +
                                    L"\\SupportedTypes",
                                format.extension, L""));
-  ZOR_RETURN_IF_ERROR(RegSetString(std::wstring(kCapabilities) +
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(std::wstring(kCapabilities) +
                                    L"\\FileAssociations",
                                format.extension, format.progid));
   return Status::Ok();
@@ -175,23 +175,23 @@ Status WriteFormatRecords(const std::wstring& path,
 }  // namespace
 
 const std::vector<FormatAssociation>& KnownFormats() {
-  // Здесь только то, что Zor действительно открывает. Предлагать себя
+  // Здесь только то, что Zorcrate действительно открывает. Предлагать себя
   // для формата, который не читается, — худший вид навязчивости: файл
   // перестанет открываться вовсе.
   static const std::vector<FormatAssociation> formats = {
-      {L".zip", L"Zor.zip", L"Архив ZIP", IDI_FORMAT_ZIP},
-      {L".7z", L"Zor.7z", L"Архив 7z", IDI_FORMAT_7Z},
-#ifdef ZOR_HAVE_UNRAR
+      {L".zip", L"Zorcrate.zip", L"Архив ZIP", IDI_FORMAT_ZIP},
+      {L".7z", L"Zorcrate.7z", L"Архив 7z", IDI_FORMAT_7Z},
+#ifdef ZORCRATE_HAVE_UNRAR
       // Без чтения RAR предлагать себя для него нельзя: файл перестал бы
       // открываться вовсе.
-      {L".rar", L"Zor.rar", L"Архив RAR", IDI_FORMAT_RAR},
+      {L".rar", L"Zorcrate.rar", L"Архив RAR", IDI_FORMAT_RAR},
 #endif
-      {L".tar", L"Zor.tar", L"Архив tar", IDI_FORMAT_TAR},
-      {L".iso", L"Zor.iso", L"Образ ISO", IDI_FORMAT_ISO},
-      {L".cab", L"Zor.cab", L"Архив CAB", IDI_FORMAT_CAB},
-      {L".gz", L"Zor.gz", L"Сжатый файл GZ", IDI_FORMAT_GZ},
-      {L".tgz", L"Zor.tgz", L"Архив tar.gz", IDI_FORMAT_TGZ},
-      {L".bz2", L"Zor.bz2", L"Сжатый файл BZ2", IDI_FORMAT_BZ2},
+      {L".tar", L"Zorcrate.tar", L"Архив tar", IDI_FORMAT_TAR},
+      {L".iso", L"Zorcrate.iso", L"Образ ISO", IDI_FORMAT_ISO},
+      {L".cab", L"Zorcrate.cab", L"Архив CAB", IDI_FORMAT_CAB},
+      {L".gz", L"Zorcrate.gz", L"Сжатый файл GZ", IDI_FORMAT_GZ},
+      {L".tgz", L"Zorcrate.tgz", L"Архив tar.gz", IDI_FORMAT_TGZ},
+      {L".bz2", L"Zorcrate.bz2", L"Сжатый файл BZ2", IDI_FORMAT_BZ2},
   };
   return formats;
 }
@@ -216,10 +216,10 @@ Result<std::wstring> GuiExecutablePath() {
     return Fail(Error::kInternal, "не удалось узнать путь к программе");
   }
 
-  const std::wstring gui = JoinPath(directory, L"zor-gui.exe");
+  const std::wstring gui = JoinPath(directory, L"zorcrate-gui.exe");
   if (!PathExists(gui)) {
     return Fail(Error::kIoOpen,
-                "рядом с программой нет zor-gui.exe (" + WideToUtf8(gui) +
+                "рядом с программой нет zorcrate-gui.exe (" + WideToUtf8(gui) +
                     "): архивы открывает и значки хранит он");
   }
   return gui;
@@ -243,10 +243,10 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
     return Fail(Error::kIoOpen, "нет " + WideToUtf8(path) +
                                     ": архивы открывает и значки хранит он");
   }
-  ZOR_RETURN_IF_ERROR(WriteApplicationRecords(path));
+  ZORCRATE_RETURN_IF_ERROR(WriteApplicationRecords(path));
 
   for (const FormatAssociation* format : formats) {
-    ZOR_RETURN_IF_ERROR(WriteFormatRecords(path, *format));
+    ZORCRATE_RETURN_IF_ERROR(WriteFormatRecords(path, *format));
 
     // Собственно связь: расширение назначается нашему типу файла.
     //
@@ -257,7 +257,7 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
     // Единственное, перед чем мы отступаем, — выбор, сделанный
     // человеком в «Параметрах». Он хранится в UserChoice с проверочной
     // подписью, старше любой записи в реестре, и подделывать его мы не
-    // станем. Расширение при этом остаётся связанным наполовину: Zor
+    // станем. Расширение при этом остаётся связанным наполовину: Zorcrate
     // в списке есть, открывать не открывает; об этом и сообщается.
     if (HasUserChoice(*format)) {
       if (report != nullptr) {
@@ -271,9 +271,9 @@ Status RegisterFormats(const std::vector<const FormatAssociation*>& formats,
       // Прежнее значение запоминается до записи своего: иначе отменить
       // связь можно было бы только стиранием, а стирание — не то же
       // самое, что возврат к тому, что было.
-      ZOR_RETURN_IF_ERROR(
+      ZORCRATE_RETURN_IF_ERROR(
           RegSetString(kBackup, format->extension, previous));
-      ZOR_RETURN_IF_ERROR(RegSetString(
+      ZORCRATE_RETURN_IF_ERROR(RegSetString(
           std::wstring(kClasses) + format->extension, nullptr,
           format->progid));
     }
@@ -311,9 +311,9 @@ Status RefreshFormats(const std::wstring& path, RefreshScope scope,
 
     std::wstring icon;
     std::wstring title;
-    ZOR_UNUSED_OK(RegGetString(HKEY_CURRENT_USER, progid + L"\\DefaultIcon",
+    ZORCRATE_UNUSED_OK(RegGetString(HKEY_CURRENT_USER, progid + L"\\DefaultIcon",
                                nullptr, &icon));
-    ZOR_UNUSED_OK(RegGetString(HKEY_CURRENT_USER, progid, nullptr, &title));
+    ZORCRATE_UNUSED_OK(RegGetString(HKEY_CURRENT_USER, progid, nullptr, &title));
     if (recorded == command && icon == IconReference(path, format.icon) &&
         title == format.title) {
       continue;   // и так верно
@@ -322,9 +322,9 @@ Status RefreshFormats(const std::wstring& path, RefreshScope scope,
   }
   if (stale.empty()) return Status::Ok();
 
-  ZOR_RETURN_IF_ERROR(WriteApplicationRecords(path));
+  ZORCRATE_RETURN_IF_ERROR(WriteApplicationRecords(path));
   for (const FormatAssociation* format : stale) {
-    ZOR_RETURN_IF_ERROR(WriteFormatRecords(path, *format));
+    ZORCRATE_RETURN_IF_ERROR(WriteFormatRecords(path, *format));
     if (refreshed != nullptr) refreshed->push_back(format->extension);
   }
 
@@ -338,7 +338,7 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
   }
 
   for (const FormatAssociation* format : formats) {
-    ZOR_UNUSED_OK(RegDeleteTreeW(
+    ZORCRATE_UNUSED_OK(RegDeleteTreeW(
         HKEY_CURRENT_USER, (std::wstring(kClasses) + format->progid).c_str()));
 
     const std::wstring extension = std::wstring(kClasses) + format->extension;
@@ -354,19 +354,19 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
                                            format->extension, &previous);
       if (remembered && !previous.empty()) {
         // Было назначено другой программе — возвращаем ей.
-        ZOR_UNUSED_OK(RegSetString(extension, nullptr, previous));
+        ZORCRATE_UNUSED_OK(RegSetString(extension, nullptr, previous));
       } else {
         // Не было назначено никому в этой ветви: стираем своё, и
         // расширение снова достаётся записи для всей машины, если она
         // есть.
-        ZOR_UNUSED_OK(
+        ZORCRATE_UNUSED_OK(
             RegDeleteKeyValueW(HKEY_CURRENT_USER, extension.c_str(), nullptr));
       }
     }
-    ZOR_UNUSED_OK(RegDeleteKeyValueW(HKEY_CURRENT_USER, kBackup,
+    ZORCRATE_UNUSED_OK(RegDeleteKeyValueW(HKEY_CURRENT_USER, kBackup,
                                      format->extension));
 
-    ZOR_UNUSED_OK(RegDeleteKeyValueW(HKEY_CURRENT_USER,
+    ZORCRATE_UNUSED_OK(RegDeleteKeyValueW(HKEY_CURRENT_USER,
                                      (extension + L"\\OpenWithProgids").c_str(),
                                      format->progid));
     // Разделы удаляются, только если опустели: в них могли оказаться
@@ -374,26 +374,26 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
     RegDeleteEmptyKey(extension + L"\\OpenWithProgids");
     RegDeleteEmptyKey(extension);
 
-    ZOR_UNUSED_OK(RegDeleteKeyValueW(
+    ZORCRATE_UNUSED_OK(RegDeleteKeyValueW(
         HKEY_CURRENT_USER, (std::wstring(kApplication) + L"\\SupportedTypes").c_str(),
         format->extension));
-    ZOR_UNUSED_OK(RegDeleteKeyValueW(
+    ZORCRATE_UNUSED_OK(RegDeleteKeyValueW(
         HKEY_CURRENT_USER,
         (std::wstring(kCapabilities) + L"\\FileAssociations").c_str(),
         format->extension));
   }
 
   // Когда не осталось ни одного связанного расширения, убираются и
-  // сведения о программе: иначе Zor останется в «Параметрах» пустой
+  // сведения о программе: иначе Zorcrate останется в «Параметрах» пустой
   // строкой, которой ничего нельзя назначить.
   if (RegKeyIsEmpty(HKEY_CURRENT_USER,
                     std::wstring(kCapabilities) + L"\\FileAssociations")) {
-    // Удаляются только сведения о связях. Раздел Software\\Zor целиком
+    // Удаляются только сведения о связях. Раздел Software\\Zorcrate целиком
     // сносить нельзя: в нём лежит ещё и выбор оформления, а человек,
     // отменивший связь расширений, о тёмной теме не просил.
-    ZOR_UNUSED_OK(RegDeleteTreeW(HKEY_CURRENT_USER, kCapabilities));
-    ZOR_UNUSED_OK(RegDeleteKeyValueW(HKEY_CURRENT_USER, kRegistered, kAppName));
-    ZOR_UNUSED_OK(RegDeleteTreeW(HKEY_CURRENT_USER, kApplication));
+    ZORCRATE_UNUSED_OK(RegDeleteTreeW(HKEY_CURRENT_USER, kCapabilities));
+    ZORCRATE_UNUSED_OK(RegDeleteKeyValueW(HKEY_CURRENT_USER, kRegistered, kAppName));
+    ZORCRATE_UNUSED_OK(RegDeleteTreeW(HKEY_CURRENT_USER, kApplication));
   }
   RegDeleteEmptyKey(kBackup);
 
@@ -404,7 +404,7 @@ Status UnregisterFormats(const std::vector<const FormatAssociation*>& formats) {
 void OpenDefaultAppsSettings() {
   // Адрес раздела задан самой Windows; на системах до Windows 10 его
   // нет, и ShellExecute просто ничего не откроет.
-  ZOR_UNUSED_OK(reinterpret_cast<INT_PTR>(ShellExecuteW(
+  ZORCRATE_UNUSED_OK(reinterpret_cast<INT_PTR>(ShellExecuteW(
       nullptr, L"open", L"ms-settings:defaultapps", nullptr, nullptr,
       SW_SHOWNORMAL)));
 }
@@ -427,4 +427,4 @@ Result<AssociationState> QueryFormat(const FormatAssociation& format) {
   return state;
 }
 
-}  // namespace zor::win
+}  // namespace zorcrate::win

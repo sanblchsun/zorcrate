@@ -10,7 +10,7 @@
 
 #include "platform/win/registry.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 namespace {
 
 // Где Windows хранит выбор темы для программ. Значение 0 означает тёмную.
@@ -18,7 +18,7 @@ const wchar_t kSystemThemeKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 const wchar_t kSystemThemeValue[] = L"AppsUseLightTheme";
 
-const wchar_t kOurKey[] = L"Software\\Zor";
+const wchar_t kOurKey[] = L"Software\\Zorcrate";
 const wchar_t kOurValue[] = L"Theme";
 
 // Отступ текста в пункте меню и место под отметку слева.
@@ -136,7 +136,7 @@ void WalkMenu(HMENU menu, bool dark, bool on_bar) {
       change.fMask = MIIM_FTYPE | MIIM_DATA;
       change.fType = item.fType | MFT_OWNERDRAW;
       change.dwItemData = reinterpret_cast<ULONG_PTR>(kept);
-      ZOR_UNUSED_OK(SetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &change));
+      ZORCRATE_UNUSED_OK(SetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &change));
     } else if (kept != nullptr) {
       std::wstring whole = kept->label;
       if (!kept->shortcut.empty()) whole += L"\t" + kept->shortcut;
@@ -149,7 +149,7 @@ void WalkMenu(HMENU menu, bool dark, bool on_bar) {
       change.fMask = MIIM_FTYPE | MIIM_STRING;
       change.fType = item.fType & ~static_cast<UINT>(MFT_OWNERDRAW);
       change.dwTypeData = const_cast<wchar_t*>(whole.c_str());
-      ZOR_UNUSED_OK(SetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &change));
+      ZORCRATE_UNUSED_OK(SetMenuItemInfoW(menu, static_cast<UINT>(i), TRUE, &change));
     }
   }
 }
@@ -191,7 +191,7 @@ Palette PaletteFor(bool dark) {
 bool SystemPrefersDark() {
   if (!g_system_known) {
     uint32_t light = 1;
-    if (!zor::win::RegGetDword(HKEY_CURRENT_USER, kSystemThemeKey,
+    if (!zorcrate::win::RegGetDword(HKEY_CURRENT_USER, kSystemThemeKey,
                                kSystemThemeValue, &light)) {
       light = 1;   // значения нет — в системах до Windows 10 тем не было
     }
@@ -216,7 +216,7 @@ ThemeChoice LoadThemeChoice() {
   if (!g_choice_known) {
     std::wstring stored;
     g_choice = ThemeChoice::kSystem;
-    if (zor::win::RegGetString(HKEY_CURRENT_USER, kOurKey, kOurValue,
+    if (zorcrate::win::RegGetString(HKEY_CURRENT_USER, kOurKey, kOurValue,
                                &stored)) {
       if (stored == L"light") g_choice = ThemeChoice::kLight;
       if (stored == L"dark") g_choice = ThemeChoice::kDark;
@@ -232,7 +232,7 @@ void SaveThemeChoice(ThemeChoice choice) {
   const wchar_t* text = choice == ThemeChoice::kLight  ? L"light"
                         : choice == ThemeChoice::kDark ? L"dark"
                                                        : L"system";
-  ZOR_UNUSED_OK(zor::win::RegSetString(HKEY_CURRENT_USER, kOurKey, kOurValue,
+  ZORCRATE_UNUSED_OK(zorcrate::win::RegSetString(HKEY_CURRENT_USER, kOurKey, kOurValue,
                                        text));
 }
 
@@ -273,7 +273,7 @@ void ApplyFrameTheme(HWND window, bool dark) {
 void ApplyControlTheme(HWND control, bool dark) {
   if (control == nullptr) return;
   if (!dark) {
-    ZOR_UNUSED_OK(SetWindowTheme(control, nullptr, nullptr));
+    ZORCRATE_UNUSED_OK(SetWindowTheme(control, nullptr, nullptr));
     return;
   }
 
@@ -288,7 +288,7 @@ void ApplyControlTheme(HWND control, bool dark) {
       CompareStringOrdinal(name, -1, L"Edit", -1, TRUE) == CSTR_EQUAL ||
       CompareStringOrdinal(name, -1, L"ComboBox", -1, TRUE) == CSTR_EQUAL;
 
-  ZOR_UNUSED_OK(SetWindowTheme(
+  ZORCRATE_UNUSED_OK(SetWindowTheme(
       control, field ? L"DarkMode_CFD" : L"DarkMode_Explorer", nullptr));
 }
 
@@ -303,7 +303,7 @@ void ApplyMenuTheme(HMENU menu, bool dark) {
   info.cbSize = sizeof(info);
   info.fMask = MIM_BACKGROUND | MIM_APPLYTOSUBMENUS;
   info.hbrBack = dark ? SurfaceBrush(true) : nullptr;
-  ZOR_UNUSED_OK(SetMenuInfo(menu, &info));
+  ZORCRATE_UNUSED_OK(SetMenuInfo(menu, &info));
 
   // Полосой меню считается то меню, которое передали сюда: вложенные
   // обходятся как выпадающие.
@@ -626,4 +626,4 @@ bool HandleDialogColors(UINT message, WPARAM wparam, LPARAM lparam,
   return false;
 }
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

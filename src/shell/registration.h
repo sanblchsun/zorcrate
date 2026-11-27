@@ -1,6 +1,6 @@
-// registration.h — установка и снятие команд Zor в меню Проводника.
+// registration.h — установка и снятие команд Zorcrate в меню Проводника.
 //
-// Сами команды живут в zor-shell.dll, которую Проводник загружает внутрь
+// Сами команды живут в zorcrate-shell.dll, которую Проводник загружает внутрь
 // себя; здесь только записи в реестр, по которым он её находит. Записи
 // ведутся в ветви всей машины — в ветви пользователя Проводник их не
 // читает, проверено, — и поэтому требуют прав администратора.
@@ -9,11 +9,11 @@
 
 #include <string>
 
-#include "zor/zor_status.h"
+#include "zorcrate/zorcrate_status.h"
 
-namespace zor::shell {
+namespace zorcrate::shell {
 
-// Путь к zor-shell.dll рядом с запущенной программой.
+// Путь к zorcrate-shell.dll рядом с запущенной программой.
 Result<std::wstring> LibraryPath();
 
 // Записаны ли команды сейчас.
@@ -27,4 +27,4 @@ Status RegisterMenu(const std::wstring& library_path);
 
 Status UnregisterMenu();
 
-}  // namespace zor::shell
+}  // namespace zorcrate::shell

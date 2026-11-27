@@ -10,22 +10,22 @@
 #include "platform/win/fs.h"
 #include "platform/win/registry.h"
 
-namespace zor::win {
+namespace zorcrate::win {
 namespace {
 
 // Там же, где и все остальные программы: этот раздел читают и «Программы
 // и компоненты», и «Приложения и возможности», и winget.
 const wchar_t kUninstallKey[] =
-    L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Zor";
+    L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Zorcrate";
 
 // Имя списка поставленных файлов. Он и сам в этом списке не числится:
 // удаляется отдельно, последним.
-const wchar_t kListName[] = L"zor-files.txt";
+const wchar_t kListName[] = L"zorcrate-files.txt";
 
 // Чем сносить, если список потерян. Повреждённая установка — не причина
 // оставлять мусор, но и не причина удалять в каталоге всё подряд.
 const wchar_t* const kCoreFiles[] = {
-    L"zor.exe", L"zor-gui.exe", L"zor-shell.dll", L"zor-uninstall.exe",
+    L"zorcrate.exe", L"zorcrate-gui.exe", L"zorcrate-shell.dll", L"zorcrate-uninstall.exe",
 };
 
 HKEY RootOf(InstallScope scope) {
@@ -115,7 +115,7 @@ Result<BusyFile> TakeAwayBusyFile(const std::wstring& path) {
   auto temp = TempDirectory();
   if (!temp.ok()) return temp.status();
 
-  const std::wstring name = L"zor-old-" + FileName(path);
+  const std::wstring name = L"zorcrate-old-" + FileName(path);
   for (int attempt = 1; attempt <= 100; ++attempt) {
     std::wstring target = JoinPath(temp.value(), name);
     if (attempt > 1) target += L"." + std::to_wstring(attempt);
@@ -204,7 +204,7 @@ std::wstring DefaultDirectory(InstallScope scope) {
     std::wstring base = KnownFolder(FOLDERID_ProgramFiles, 0);
     if (base.empty()) base = Environment(L"ProgramFiles");
     if (base.empty()) base = L"C:\\Program Files";
-    return JoinPath(base, L"Zor");
+    return JoinPath(base, L"Zorcrate");
   }
 
   // Programs внутри AppData\Local может ещё не существовать: это обычное
@@ -215,8 +215,8 @@ std::wstring DefaultDirectory(InstallScope scope) {
     const std::wstring local = Environment(L"LOCALAPPDATA");
     if (!local.empty()) base = JoinPath(local, L"Programs");
   }
-  if (base.empty()) base = L"C:\\Zor";
-  return JoinPath(base, L"Zor");
+  if (base.empty()) base = L"C:\\Zorcrate";
+  return JoinPath(base, L"Zorcrate");
 }
 
 bool FindInstallation(Installation* out) {
@@ -233,7 +233,7 @@ bool FindInstallation(Installation* out) {
       out->scope = scope;
       out->directory = directory;
       out->version.clear();
-      ZOR_UNUSED_OK(RegGetString(RootOf(scope), kUninstallKey,
+      ZORCRATE_UNUSED_OK(RegGetString(RootOf(scope), kUninstallKey,
                                  L"DisplayVersion", &out->version));
     }
     return true;
@@ -272,7 +272,7 @@ Result<std::vector<std::wstring>> ReadInstalledList(
   if (!reader.ok()) return reader.status();
 
   std::string text(static_cast<size_t>(info.value().size), '\0');
-  ZOR_RETURN_IF_ERROR(reader.value()->ReadExact(text.data(), text.size()));
+  ZORCRATE_RETURN_IF_ERROR(reader.value()->ReadExact(text.data(), text.size()));
 
   std::vector<std::wstring> paths;
   size_t start = 0;
@@ -297,31 +297,31 @@ Status RegisterInstallation(const InstallOptions& options,
                             const std::wstring& version) {
   const HKEY root = RootOf(options.scope);
   const std::wstring key = kUninstallKey;
-  const std::wstring gui = JoinPath(options.directory, L"zor-gui.exe");
+  const std::wstring gui = JoinPath(options.directory, L"zorcrate-gui.exe");
   const std::wstring uninstall =
-      JoinPath(options.directory, L"zor-uninstall.exe");
+      JoinPath(options.directory, L"zorcrate-uninstall.exe");
 
-  ZOR_RETURN_IF_ERROR(RegSetString(root, key, L"DisplayName", L"Zor"));
-  ZOR_RETURN_IF_ERROR(RegSetString(root, key, L"DisplayVersion", version));
-  ZOR_RETURN_IF_ERROR(RegSetString(root, key, L"Publisher", L"Zor"));
-  ZOR_RETURN_IF_ERROR(RegSetString(root, key, L"DisplayIcon", gui + L",0"));
-  ZOR_RETURN_IF_ERROR(
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(root, key, L"DisplayName", L"Zorcrate"));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(root, key, L"DisplayVersion", version));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(root, key, L"Publisher", L"Zorcrate"));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(root, key, L"DisplayIcon", gui + L",0"));
+  ZORCRATE_RETURN_IF_ERROR(
       RegSetString(root, key, L"InstallLocation", options.directory));
-  ZOR_RETURN_IF_ERROR(
+  ZORCRATE_RETURN_IF_ERROR(
       RegSetString(root, key, L"UninstallString", L"\"" + uninstall + L"\""));
-  ZOR_RETURN_IF_ERROR(RegSetString(root, key, L"QuietUninstallString",
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(root, key, L"QuietUninstallString",
                                    L"\"" + uninstall + L"\" /silent"));
 
   // Чинить и изменять установку нечем: обновление — это повторная
   // установка поверх. Без этих двух значений система предложила бы
   // кнопки, которые ничего не делают.
-  ZOR_RETURN_IF_ERROR(RegSetDword(root, key, L"NoModify", 1));
-  ZOR_RETURN_IF_ERROR(RegSetDword(root, key, L"NoRepair", 1));
+  ZORCRATE_RETURN_IF_ERROR(RegSetDword(root, key, L"NoModify", 1));
+  ZORCRATE_RETURN_IF_ERROR(RegSetDword(root, key, L"NoRepair", 1));
 
   // Размер показывается в списке программ. В килобайтах — так задано
   // системой, и других единиц она не понимает.
   const uint64_t kilobytes = (DirectorySize(options.directory) + 1023) / 1024;
-  ZOR_RETURN_IF_ERROR(RegSetDword(root, key, L"EstimatedSize",
+  ZORCRATE_RETURN_IF_ERROR(RegSetDword(root, key, L"EstimatedSize",
                                   static_cast<DWORD>(kilobytes)));
 
   // Дата установки в том виде, в каком её читает система: ГГГГММДД.
@@ -332,7 +332,7 @@ Status RegisterInstallation(const InstallOptions& options,
     if (part < 10) date += L'0';
     date += std::to_wstring(part);
   }
-  ZOR_RETURN_IF_ERROR(RegSetString(root, key, L"InstallDate", date));
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(root, key, L"InstallDate", date));
 
   return Status::Ok();
 }
@@ -359,14 +359,14 @@ Result<std::wstring> StartMenuShortcutPath(InstallScope scope) {
   if (folder.empty()) {
     return Fail(Error::kInternal, "не найдена папка меню «Пуск»");
   }
-  return JoinPath(folder, L"Zor.lnk");
+  return JoinPath(folder, L"Zorcrate.lnk");
 }
 
 Status CreateStartMenuShortcut(const InstallOptions& options) {
   auto path = StartMenuShortcutPath(options.scope);
   if (!path.ok()) return path.status();
 
-  const std::wstring target = JoinPath(options.directory, L"zor-gui.exe");
+  const std::wstring target = JoinPath(options.directory, L"zorcrate-gui.exe");
   if (!PathExists(target)) {
     return Fail(Error::kIoOpen, "нет " + WideToUtf8(target) +
                                     ": на него должен указывать ярлык");
@@ -381,10 +381,10 @@ Status CreateStartMenuShortcut(const InstallOptions& options) {
     return Fail(Error::kInternal, "не создан ярлык: оболочка отказала");
   }
 
-  ZOR_UNUSED_OK(link->SetPath(target.c_str()));
-  ZOR_UNUSED_OK(link->SetWorkingDirectory(options.directory.c_str()));
-  ZOR_UNUSED_OK(link->SetDescription(L"Простой бесплатный архиватор"));
-  ZOR_UNUSED_OK(link->SetIconLocation(target.c_str(), 0));
+  ZORCRATE_UNUSED_OK(link->SetPath(target.c_str()));
+  ZORCRATE_UNUSED_OK(link->SetWorkingDirectory(options.directory.c_str()));
+  ZORCRATE_UNUSED_OK(link->SetDescription(L"Простой бесплатный архиватор"));
+  ZORCRATE_UNUSED_OK(link->SetIconLocation(target.c_str(), 0));
 
   IPersistFile* file = nullptr;
   result = link->QueryInterface(IID_IPersistFile,
@@ -474,9 +474,9 @@ Status DeleteInstalledFiles(const std::wstring& directory,
       ++report->deleted;
       continue;
     }
-    // Занят — почти наверняка zor-shell.dll внутри Проводника. Файл
+    // Занят — почти наверняка zorcrate-shell.dll внутри Проводника. Файл
     // уезжает с дороги, чтобы каталог программы исчез сегодня, а не
-    // после перезагрузки: человек просил удалить Zor, а не оставить от
+    // после перезагрузки: человек просил удалить Zorcrate, а не оставить от
     // него каталог с библиотекой внутри.
     auto moved = TakeAwayBusyFile(full);
     if (moved.ok()) {
@@ -501,7 +501,7 @@ Status DeleteInstalledFiles(const std::wstring& directory,
   directories.erase(std::unique(directories.begin(), directories.end()),
                     directories.end());
   for (const std::wstring& path : directories) {
-    ZOR_UNUSED_OK(RemoveDirectoryW(ToExtendedPath(path).c_str()));
+    ZORCRATE_UNUSED_OK(RemoveDirectoryW(ToExtendedPath(path).c_str()));
   }
 
   // Каталог программы удаляется только если в нём ничего не осталось: там
@@ -570,7 +570,7 @@ Result<DWORD> RunElevated(const std::wstring& exe,
 
   WaitForSingleObject(info.hProcess, INFINITE);
   DWORD code = 0;
-  ZOR_UNUSED_OK(GetExitCodeProcess(info.hProcess, &code));
+  ZORCRATE_UNUSED_OK(GetExitCodeProcess(info.hProcess, &code));
   CloseHandle(info.hProcess);
   return code;
 }
@@ -587,7 +587,7 @@ Status RelaunchFromTemp(const std::wstring& arguments) {
   // Имя постоянное, а не случайное: прошлая копия, если она почему-то
   // осталась, перезапишется, а не добавится к ней.
   const std::wstring copy =
-      JoinPath(temp.value(), L"zor-uninstall-stage.exe");
+      JoinPath(temp.value(), L"zorcrate-uninstall-stage.exe");
   if (!CopyFileW(self.c_str(), copy.c_str(), FALSE)) {
     return Fail(Error::kIoWrite,
                 "не удалось скопировать программу в " + WideToUtf8(copy));
@@ -599,7 +599,7 @@ Status RelaunchFromTemp(const std::wstring& arguments) {
   PROCESS_INFORMATION process = {};
   if (!CreateProcessW(copy.c_str(), command.data(), nullptr, nullptr, FALSE, 0,
                       nullptr, temp.value().c_str(), &startup, &process)) {
-    ZOR_UNUSED_OK(DeleteFileW(copy.c_str()));
+    ZORCRATE_UNUSED_OK(DeleteFileW(copy.c_str()));
     return Fail(Error::kInternal, "не запустилась копия из временного каталога");
   }
   CloseHandle(process.hThread);
@@ -632,4 +632,4 @@ bool DeleteOnReboot(const std::wstring& path) {
   return MoveFileExW(path.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT) != 0;
 }
 
-}  // namespace zor::win
+}  // namespace zorcrate::win

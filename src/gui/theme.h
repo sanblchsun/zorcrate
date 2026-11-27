@@ -32,7 +32,7 @@
 
 #include <windows.h>
 
-namespace zor::gui {
+namespace zorcrate::gui {
 
 // Что выбрал человек. Значение по умолчанию — следовать системе: тема
 // Windows меняется по расписанию, и программа не должна выбиваться.
@@ -110,4 +110,4 @@ bool HandleDialogColors(UINT message, WPARAM wparam, LPARAM lparam,
 bool HandleDialogMessage(HWND dialog, UINT message, WPARAM wparam,
                          LPARAM lparam, INT_PTR* result);
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

@@ -1,4 +1,4 @@
-﻿# Выполняет C:\zortest\session.ps1 в сессии того, кто вошёл за консолью,
+﻿# Выполняет C:\zorcratetest\session.ps1 в сессии того, кто вошёл за консолью,
 # показывает его вывод и возвращает его код. Вызывается через
 # vm.sh insession.
 #
@@ -14,10 +14,10 @@
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$output = "C:\zortest\pwd\session.out"
-$marker = "C:\zortest\pwd\session.done"
-$launcher = "C:\zortest\session-launch.ps1"
-New-Item -ItemType Directory -Force -Path C:\zortest\pwd | Out-Null
+$output = "C:\zorcratetest\pwd\session.out"
+$marker = "C:\zorcratetest\pwd\session.done"
+$launcher = "C:\zorcratetest\session-launch.ps1"
+New-Item -ItemType Directory -Force -Path C:\zorcratetest\pwd | Out-Null
 Remove-Item $output, $marker -ErrorAction SilentlyContinue
 
 $user = (Get-CimInstance Win32_ComputerSystem).UserName
@@ -37,15 +37,15 @@ $arguments = $args -join " "
 @"
 chcp 65001 > `$null
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-& powershell -NoProfile -ExecutionPolicy Bypass -File C:\zortest\session.ps1 $arguments *> $output
+& powershell -NoProfile -ExecutionPolicy Bypass -File C:\zorcratetest\session.ps1 $arguments *> $output
 `$code = `$LASTEXITCODE
 if (`$code -eq `$null) { `$code = 0 }
 `$code | Out-File $marker -Encoding ASCII
 "@ | Set-Content -Path $launcher -Encoding UTF8
 
-schtasks /create /tn ZorSession /ru $user /it /f /sc once /st 23:59 `
+schtasks /create /tn ZorcrateSession /ru $user /it /f /sc once /st 23:59 `
   /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File $launcher" | Out-Null
-schtasks /run /tn ZorSession | Out-Null
+schtasks /run /tn ZorcrateSession | Out-Null
 
 # Признак завершения отдельным файлом: по появлению вывода судить
 # нельзя — сценарий может не напечатать ничего.
@@ -54,7 +54,7 @@ while (-not (Test-Path $marker) -and $waited -lt 300) {
   Start-Sleep -Seconds 1
   $waited++
 }
-schtasks /delete /tn ZorSession /f | Out-Null
+schtasks /delete /tn ZorcrateSession /f | Out-Null
 
 if (Test-Path $output) { Get-Content $output -Encoding UTF8 }
 if (-not (Test-Path $marker)) {

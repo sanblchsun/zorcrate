@@ -6,7 +6,7 @@
 данных: совпадение списка файлов ничего не доказывает, ошибку в кодеке
 видно только по содержимому.
 
-    scripts/verify-7z.py build-native/zor_probe
+    scripts/verify-7z.py build-native/zorcrate_probe
 """
 
 import os

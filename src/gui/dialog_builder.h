@@ -17,7 +17,7 @@
 #include <string>
 #include <vector>
 
-namespace zor::gui {
+namespace zorcrate::gui {
 
 class DialogBuilder {
  public:
@@ -62,4 +62,4 @@ class DialogBuilder {
   size_t count_offset_ = 0;
 };
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

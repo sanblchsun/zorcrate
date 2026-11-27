@@ -10,7 +10,7 @@ RARLAB, мы его не писали и не проверяем. Проверя
 Поэтому эталоном взят не unrar (это был бы тот же код), а собственная
 реализация RAR в 7-Zip, написанная независимо.
 
-    scripts/verify-rar.py build-native/zor_probe /путь/к/rar [/путь/к/rar6]
+    scripts/verify-rar.py build-native/zorcrate_probe /путь/к/rar [/путь/к/rar6]
 
 Второй rar нужен для формата RAR 4: современные версии его уже не создают.
 """

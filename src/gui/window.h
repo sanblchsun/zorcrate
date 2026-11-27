@@ -14,9 +14,9 @@
 #include <string>
 #include <vector>
 
-#include "zor/archive/reader.h"
+#include "zorcrate/archive/reader.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 
 // Что программа должна сделать сразу после запуска. Обычный запуск —
 // kOpen; остальное приходит из контекстного меню Проводника, и окно
@@ -57,4 +57,4 @@ class MainWindow {
   std::unique_ptr<Impl> impl_;
 };
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

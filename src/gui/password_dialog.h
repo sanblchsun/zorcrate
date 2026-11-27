@@ -10,9 +10,9 @@
 
 #include <string>
 
-#include "zor/archive/reader.h"
+#include "zorcrate/archive/reader.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 
 // Показывает окно ввода пароля. Возвращает false, если пользователь отказался.
 //
@@ -57,4 +57,4 @@ class GuiPasswordProvider : public PasswordProvider {
   bool refused_ = false;       // пользователь отказался вводить
 };
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

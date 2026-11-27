@@ -1,4 +1,4 @@
-// zor_com.h — минимальная COM-инфраструктура без ATL и без зависимостей.
+// zorcrate_com.h — минимальная COM-инфраструктура без ATL и без зависимостей.
 //
 // 7z.dll ожидает от нас объекты с подсчётом ссылок (потоки и обратные вызовы),
 // а сама возвращает объекты, которые нужно освобождать. Здесь обе стороны.
@@ -11,7 +11,7 @@
 #include <atomic>
 #include <utility>
 
-namespace zor {
+namespace zorcrate {
 
 // --------------------------------------------------------------------------
 // Владеющий указатель на COM-объект
@@ -107,7 +107,7 @@ class RefCount {
   std::atomic<long> v_{1};
 };
 
-}  // namespace zor
+}  // namespace zorcrate
 
 // --------------------------------------------------------------------------
 // Реализация IUnknown
@@ -117,24 +117,24 @@ class RefCount {
 // --------------------------------------------------------------------------
 
 // Подставляется в public-секции класса; оставляет секцию public.
-#define ZOR_COM_REFCOUNT()                                   \
+#define ZORCRATE_COM_REFCOUNT()                                   \
   ULONG STDMETHODCALLTYPE AddRef() override {                \
-    return zor_ref_.Increment();                             \
+    return zorcrate_ref_.Increment();                             \
   }                                                          \
   ULONG STDMETHODCALLTYPE Release() override {               \
-    const ULONG left = zor_ref_.Decrement();                 \
+    const ULONG left = zorcrate_ref_.Decrement();                 \
     if (left == 0) delete this;                              \
     return left;                                             \
   }                                                          \
                                                              \
  private:                                                    \
-  ::zor::RefCount zor_ref_;                                  \
+  ::zorcrate::RefCount zorcrate_ref_;                                  \
                                                              \
  public:
 
 // PrimaryIface снимает неоднозначность приведения к IUnknown при наследовании
 // от нескольких интерфейсов.
-#define ZOR_COM_QI_BEGIN(PrimaryIface)                                   \
+#define ZORCRATE_COM_QI_BEGIN(PrimaryIface)                                   \
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out)       \
       override {                                                         \
     if (!out) return E_POINTER;                                          \
@@ -145,13 +145,13 @@ class RefCount {
       return S_OK;                                                       \
     }
 
-#define ZOR_COM_QI_ENTRY(Iid, Iface)                                     \
+#define ZORCRATE_COM_QI_ENTRY(Iid, Iface)                                     \
   if (iid == (Iid)) {                                                    \
     *out = static_cast<Iface*>(this);                                    \
     AddRef();                                                            \
     return S_OK;                                                         \
   }
 
-#define ZOR_COM_QI_END()                                                 \
+#define ZORCRATE_COM_QI_END()                                                 \
     return E_NOINTERFACE;                                                \
   }

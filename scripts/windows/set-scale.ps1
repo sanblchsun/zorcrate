@@ -20,7 +20,7 @@ $ErrorActionPreference = "Stop"
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
-public class ZorScale {
+public class ZorcrateScale {
   [DllImport("user32.dll")]
   public static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths,
                                                        out uint modes);
@@ -44,14 +44,14 @@ $steps = @(100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500)
 # пути, поэтому разбирать остальное незачем.
 $QDC_ONLY_ACTIVE_PATHS = 2
 $paths = 0; $modes = 0
-if ([ZorScale]::GetDisplayConfigBufferSizes($QDC_ONLY_ACTIVE_PATHS, [ref]$paths,
+if ([ZorcrateScale]::GetDisplayConfigBufferSizes($QDC_ONLY_ACTIVE_PATHS, [ref]$paths,
                                             [ref]$modes) -ne 0) {
   throw "не удалось узнать размеры описания экранов"
 }
 $pathBuffer = [Runtime.InteropServices.Marshal]::AllocHGlobal(72 * $paths)
 $modeBuffer = [Runtime.InteropServices.Marshal]::AllocHGlobal(64 * $modes)
 try {
-  if ([ZorScale]::QueryDisplayConfig($QDC_ONLY_ACTIVE_PATHS, [ref]$paths, $pathBuffer,
+  if ([ZorcrateScale]::QueryDisplayConfig($QDC_ONLY_ACTIVE_PATHS, [ref]$paths, $pathBuffer,
                                      [ref]$modes, $modeBuffer, [IntPtr]::Zero) -ne 0) {
     throw "не удалось получить описание экранов"
   }
@@ -83,7 +83,7 @@ function NewPacket($type, $size) {
 # поэтому его место в ряду — это -наименьшее.
 $packet = NewPacket -3 32
 try {
-  if ([ZorScale]::DisplayConfigGetDeviceInfo($packet) -ne 0) {
+  if ([ZorcrateScale]::DisplayConfigGetDeviceInfo($packet) -ne 0) {
     throw "не удалось узнать текущий масштаб"
   }
   $minRel = [Runtime.InteropServices.Marshal]::ReadInt32($packet, 20)
@@ -116,7 +116,7 @@ if ($rel -lt $minRel -or $rel -gt $maxRel) {
 $packet = NewPacket -4 24
 try {
   [Runtime.InteropServices.Marshal]::WriteInt32($packet, 20, $rel)
-  if ([ZorScale]::DisplayConfigSetDeviceInfo($packet) -ne 0) {
+  if ([ZorcrateScale]::DisplayConfigSetDeviceInfo($packet) -ne 0) {
     throw "не удалось задать масштаб $wanted%"
   }
 } finally {

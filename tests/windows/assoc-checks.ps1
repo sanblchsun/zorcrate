@@ -1,11 +1,11 @@
-﻿# Проверяет связь расширений файлов с Zor.
+﻿# Проверяет связь расширений файлов с Zorcrate.
 #
 # Отдельно от остальных наборов потому, что пишет в реестр текущего
 # пользователя. Все записи снимаются в конце, в том числе при ошибке, а
 # исходное состояние запоминается и восстанавливается.
 #
-#   scripts/windows/vm.sh put build-win/zor.exe C:/zortest/zor.exe
-#   scripts/windows/vm.sh put build-win/zor-gui.exe C:/zortest/zor-gui.exe
+#   scripts/windows/vm.sh put build-win/zorcrate.exe C:/zorcratetest/zorcrate.exe
+#   scripts/windows/vm.sh put build-win/zorcrate-gui.exe C:/zorcratetest/zorcrate-gui.exe
 #   scripts/windows/vm.sh script tests/windows/assoc-checks.ps1
 #
 # Что именно ловится. Записать ключи мало: значок берётся не из списка
@@ -17,22 +17,22 @@
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$zor = "C:\zortest\zor.exe"
-$gui = "C:\zortest\zor-gui.exe"
+$zorcrate = "C:\zorcratetest\zorcrate.exe"
+$gui = "C:\zorcratetest\zorcrate-gui.exe"
 
 # Номера значков повторены здесь нарочно, а не вычитаны из программы:
 # проверка должна знать ожидаемое независимо от проверяемого. Если
 # icon_ids.h разойдётся с этим списком, это и есть та самая ошибка.
 $formats = @(
-  @{ ext = ".zip"; progid = "Zor.zip"; title = "Архив ZIP"; icon = 2 },
-  @{ ext = ".7z";  progid = "Zor.7z";  title = "Архив 7z";  icon = 3 },
-  @{ ext = ".rar"; progid = "Zor.rar"; title = "Архив RAR"; icon = 4 },
-  @{ ext = ".tar"; progid = "Zor.tar"; title = "Архив tar"; icon = 5 },
-  @{ ext = ".iso"; progid = "Zor.iso"; title = "Образ ISO"; icon = 6 },
-  @{ ext = ".cab"; progid = "Zor.cab"; title = "Архив CAB"; icon = 7 },
-  @{ ext = ".gz";  progid = "Zor.gz";  title = "Сжатый файл GZ"; icon = 8 },
-  @{ ext = ".tgz"; progid = "Zor.tgz"; title = "Архив tar.gz"; icon = 10 },
-  @{ ext = ".bz2"; progid = "Zor.bz2"; title = "Сжатый файл BZ2"; icon = 9 }
+  @{ ext = ".zip"; progid = "Zorcrate.zip"; title = "Архив ZIP"; icon = 2 },
+  @{ ext = ".7z";  progid = "Zorcrate.7z";  title = "Архив 7z";  icon = 3 },
+  @{ ext = ".rar"; progid = "Zorcrate.rar"; title = "Архив RAR"; icon = 4 },
+  @{ ext = ".tar"; progid = "Zorcrate.tar"; title = "Архив tar"; icon = 5 },
+  @{ ext = ".iso"; progid = "Zorcrate.iso"; title = "Образ ISO"; icon = 6 },
+  @{ ext = ".cab"; progid = "Zorcrate.cab"; title = "Архив CAB"; icon = 7 },
+  @{ ext = ".gz";  progid = "Zorcrate.gz";  title = "Сжатый файл GZ"; icon = 8 },
+  @{ ext = ".tgz"; progid = "Zorcrate.tgz"; title = "Архив tar.gz"; icon = 10 },
+  @{ ext = ".bz2"; progid = "Zorcrate.bz2"; title = "Сжатый файл BZ2"; icon = 9 }
 )
 
 $passed = 0
@@ -48,7 +48,7 @@ function Check($name, $condition, $detail = "") {
 }
 
 Add-Type -AssemblyName System.Drawing
-Add-Type -Namespace Zor -Name Sys -MemberDefinition @"
+Add-Type -Namespace Zorcrate -Name Sys -MemberDefinition @"
 [DllImport("shell32.dll", CharSet=CharSet.Unicode)]
 public static extern uint ExtractIconExW(string file, int index,
                                          out System.IntPtr large,
@@ -141,11 +141,11 @@ function HandleHash($icon) {
 function IconHash($path, $index, $wantSmall = $false) {
   $large = [IntPtr]::Zero
   $small = [IntPtr]::Zero
-  $got = [Zor.Sys]::ExtractIconExW($path, $index, [ref]$large, [ref]$small, 1)
+  $got = [Zorcrate.Sys]::ExtractIconExW($path, $index, [ref]$large, [ref]$small, 1)
   if ($got -eq 0) { return $null }
   $hash = HandleHash $(if ($wantSmall) { $small } else { $large })
-  if ($large -ne [IntPtr]::Zero) { [void][Zor.Sys]::DestroyIcon($large) }
-  if ($small -ne [IntPtr]::Zero) { [void][Zor.Sys]::DestroyIcon($small) }
+  if ($large -ne [IntPtr]::Zero) { [void][Zorcrate.Sys]::DestroyIcon($large) }
+  if ($small -ne [IntPtr]::Zero) { [void][Zorcrate.Sys]::DestroyIcon($small) }
   return $hash
 }
 
@@ -172,25 +172,25 @@ function IconPixels($icon) {
 function ResourcePixels($path, $id) {
   $large = [IntPtr]::Zero
   $small = [IntPtr]::Zero
-  if ([Zor.Sys]::ExtractIconExW($path, -$id, [ref]$large, [ref]$small, 1) -eq 0) {
+  if ([Zorcrate.Sys]::ExtractIconExW($path, -$id, [ref]$large, [ref]$small, 1) -eq 0) {
     return $null
   }
   $pixels = IconPixels $small
-  if ($large -ne [IntPtr]::Zero) { [void][Zor.Sys]::DestroyIcon($large) }
-  if ($small -ne [IntPtr]::Zero) { [void][Zor.Sys]::DestroyIcon($small) }
+  if ($large -ne [IntPtr]::Zero) { [void][Zorcrate.Sys]::DestroyIcon($large) }
+  if ($small -ne [IntPtr]::Zero) { [void][Zorcrate.Sys]::DestroyIcon($small) }
   return $pixels
 }
 
 # Значок, которым Проводник нарисует такой файл.
 function ShellPixels($ext) {
-  $info = New-Object Zor.Sys+Info
+  $info = New-Object Zorcrate.Sys+Info
   $size = [Runtime.InteropServices.Marshal]::SizeOf($info)
   # SHGFI_ICON | SHGFI_SMALLICON | SHGFI_USEFILEATTRIBUTES
-  [void][Zor.Sys]::SHGetFileInfoW("C:\zortest\проба$ext", 0x80, [ref]$info,
+  [void][Zorcrate.Sys]::SHGetFileInfoW("C:\zorcratetest\проба$ext", 0x80, [ref]$info,
                                   $size, 0x111)
   $pixels = IconPixels $info.hIcon
   if ($info.hIcon -ne [IntPtr]::Zero) {
-    [void][Zor.Sys]::DestroyIcon($info.hIcon)
+    [void][Zorcrate.Sys]::DestroyIcon($info.hIcon)
   }
   return $pixels
 }
@@ -215,10 +215,10 @@ function PixelDistance($first, $second) {
 # в столбце «Тип». Файла может и не быть — сведения берутся по одному
 # расширению.
 function ShellTypeName($ext) {
-  $info = New-Object Zor.Sys+Info
+  $info = New-Object Zorcrate.Sys+Info
   $size = [Runtime.InteropServices.Marshal]::SizeOf($info)
   # SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES, FILE_ATTRIBUTE_NORMAL
-  [void][Zor.Sys]::SHGetFileInfoW("C:\zortest\проба$ext", 0x80, [ref]$info,
+  [void][Zorcrate.Sys]::SHGetFileInfoW("C:\zorcratetest\проба$ext", 0x80, [ref]$info,
                                   $size, 0x410)
   return $info.type
 }
@@ -237,11 +237,11 @@ Write-Output ("было связано: " +
               $(if ($wasOffered.Count) { $wasOffered -join " " } else { "ничего" }))
 
 try {
-  $text = & $zor assoc 2>&1 | Out-String
+  $text = & $zorcrate assoc 2>&1 | Out-String
   Check "состояние читается" ($LASTEXITCODE -eq 0 -and $text -match "\.zip") `
         $text.Trim()
 
-  $text = & $zor assoc on 2>&1 | Out-String
+  $text = & $zorcrate assoc on 2>&1 | Out-String
   Check "связывание прошло" ($LASTEXITCODE -eq 0) $text.Trim()
 
   $complete = $true
@@ -252,7 +252,7 @@ try {
     $icon = RegDefault "$root\DefaultIcon"
     $offer = RegValue "HKCU:\Software\Classes\$($format.ext)\OpenWithProgids" $format.progid
     if ((RegDefault $root) -ne $format.title -or
-        $command -notlike "*zor-gui.exe*" -or
+        $command -notlike "*zorcrate-gui.exe*" -or
         $icon -ne "$gui,-$($format.icon)" -or $offer -eq $null) {
       $complete = $false
       $missing += "$($format.ext) "
@@ -260,8 +260,8 @@ try {
   }
   Check "записи о типах файлов на месте" $complete "не полны: $missing"
 
-  Check "Zor виден в списке приложений системы" `
-        ((RegValue "HKCU:\Software\RegisteredApplications" "Zor") -ne $null)
+  Check "Zorcrate виден в списке приложений системы" `
+        ((RegValue "HKCU:\Software\RegisteredApplications" "Zorcrate") -ne $null)
 
   # Значок вынимается по номеру из реестра, а не по ожидаемому: так
   # проверяется вся цепочка, включая саму запись.
@@ -292,7 +292,7 @@ try {
   # Связывание назначает расширение нашему типу файла — ради этого всё
   # и делается. Нетронутым остаётся одно: выбор, сделанный человеком в
   # «Параметрах» Windows. Он хранится в UserChoice с проверочной
-  # подписью, и подделывать её Zor не станет.
+  # подписью, и подделывать её Zorcrate не станет.
   $wrong = ""
   $claimed = @()
   $kept = @()
@@ -327,10 +327,10 @@ try {
   $opens = ""
   foreach ($format in $formats) {
     if ($claimed -notcontains $format.ext) { continue }
-    $exe = [Zor.Sys]::Executable($format.ext)
-    if ($exe -notlike "*zor-gui.exe") { $opens += "$($format.ext): «$exe» " }
+    $exe = [Zorcrate.Sys]::Executable($format.ext)
+    if ($exe -notlike "*zorcrate-gui.exe") { $opens += "$($format.ext): «$exe» " }
   }
-  Check "система открывает такие файлы через Zor" ($opens -eq "") $opens
+  Check "система открывает такие файлы через Zorcrate" ($opens -eq "") $opens
 
   # Прежнее назначение запомнено: без этого отмена связи умела бы
   # только стирать, а не возвращать как было.
@@ -339,7 +339,7 @@ try {
     if ($claimed -notcontains $format.ext) { continue }
     $wasUser = $before[$format.ext].user
     if ($wasUser -eq $null) { $wasUser = "" }
-    $remembered = RegValue "HKCU:\Software\Zor\Associations" $format.ext
+    $remembered = RegValue "HKCU:\Software\Zorcrate\Associations" $format.ext
     if ($remembered -eq $null -or $remembered -ne $wasUser) {
       $forgotten += "$($format.ext): запомнено «$remembered», было «$wasUser» "
     }
@@ -397,10 +397,10 @@ try {
   # переписывает. Проверяется и обратное — запись, ведущая на другую
   # копию программы, не трогается: иначе переносная копия с флешки
   # перетянула бы связь на себя, а потом флешку вынут.
-  $zipIcon = "HKCU:\Software\Classes\Zor.zip\DefaultIcon"
-  $sevenIcon = "HKCU:\Software\Classes\Zor.7z\DefaultIcon"
-  $sevenCommand = "HKCU:\Software\Classes\Zor.7z\shell\open\command"
-  $alien = "C:\нет такого каталога\zor-gui.exe"
+  $zipIcon = "HKCU:\Software\Classes\Zorcrate.zip\DefaultIcon"
+  $sevenIcon = "HKCU:\Software\Classes\Zorcrate.7z\DefaultIcon"
+  $sevenCommand = "HKCU:\Software\Classes\Zorcrate.7z\shell\open\command"
+  $alien = "C:\нет такого каталога\zorcrate-gui.exe"
   Set-ItemProperty -LiteralPath $zipIcon -Name "(default)" -Value "$gui,-99"
   Set-ItemProperty -LiteralPath $sevenCommand -Name "(default)" `
                    -Value "`"$alien`" `"%1`""
@@ -417,22 +417,22 @@ try {
         ((RegDefault $sevenIcon) -eq "$alien,-99") (RegDefault $sevenIcon)
 
   # Дальше проверяется отмена связи, и .7z должен быть как все.
-  & $zor assoc on .7z 2>&1 | Out-Null
+  & $zorcrate assoc on .7z 2>&1 | Out-Null
 
-  # Выбор, сделанный в «Параметрах», Zor обязан оставить в покое.
+  # Выбор, сделанный в «Параметрах», Zorcrate обязан оставить в покое.
   # Настоящий такой выбор подделать нельзя — он подписан, — но проверке
-  # хватает самой записи: распознаёт её Zor по имени ProgId, и именно
+  # хватает самой записи: распознаёт её Zorcrate по имени ProgId, и именно
   # эта ветка кода и проверяется. Расширение взято то, которого в
   # системе не касается никто: .tgz.
   $probe = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.tgz\UserChoice"
   try {
-    & $zor assoc off .tgz 2>&1 | Out-Null
+    & $zorcrate assoc off .tgz 2>&1 | Out-Null
     New-Item -Path $probe -Force | Out-Null
     Set-ItemProperty -LiteralPath $probe -Name ProgId -Value "ЧужаяПрограмма"
-    $text = & $zor assoc on .tgz 2>&1 | Out-String
+    $text = & $zorcrate assoc on .tgz 2>&1 | Out-String
     $assigned = RegDefault "HKCU:\Software\Classes\.tgz"
     Check "выбор в «Параметрах» не перебивается" `
-          ($assigned -ne "Zor.tgz") ("назначено: " + $assigned)
+          ($assigned -ne "Zorcrate.tgz") ("назначено: " + $assigned)
     Check "про выбор в «Параметрах» сказано" `
           ($text -match "Оставлено как есть" -and $text -match "\.tgz") `
           $text.Trim()
@@ -440,17 +440,17 @@ try {
     Remove-Item -LiteralPath $probe -Recurse -Force -ErrorAction SilentlyContinue
   }
 
-  $text = & $zor assoc off 2>&1 | Out-String
+  $text = & $zorcrate assoc off 2>&1 | Out-String
   Check "отмена прошла" ($LASTEXITCODE -eq 0) $text.Trim()
 
   # Чем система открывает файл после отмены: тем же, чем до связывания.
   $returned = ""
   foreach ($format in $formats) {
     if ($claimed -notcontains $format.ext) { continue }
-    $exe = [Zor.Sys]::Executable($format.ext)
-    if ($exe -like "*zor-gui.exe") { $returned += "$($format.ext) " }
+    $exe = [Zorcrate.Sys]::Executable($format.ext)
+    if ($exe -like "*zorcrate-gui.exe") { $returned += "$($format.ext) " }
   }
-  Check "после отмены файлы открывает уже не Zor" ($returned -eq "") $returned
+  Check "после отмены файлы открывает уже не Zorcrate" ($returned -eq "") $returned
 
   $left = ""
   foreach ($format in $formats) {
@@ -461,19 +461,19 @@ try {
       $left += "$($format.ext)/OpenWithProgids "
     }
   }
-  # Раздел Software\Zor целиком не проверяется: в нём лежит ещё и выбор
+  # Раздел Software\Zorcrate целиком не проверяется: в нём лежит ещё и выбор
   # оформления, а отмена связи расширений к нему отношения не имеет.
-  if (Test-Path "HKCU:\Software\Zor\Capabilities") {
-    $left += "Software\Zor\Capabilities "
+  if (Test-Path "HKCU:\Software\Zorcrate\Capabilities") {
+    $left += "Software\Zorcrate\Capabilities "
   }
-  if (Test-Path "HKCU:\Software\Zor\Associations") {
-    $left += "Software\Zor\Associations "
+  if (Test-Path "HKCU:\Software\Zorcrate\Associations") {
+    $left += "Software\Zorcrate\Associations "
   }
-  if (RegValue "HKCU:\Software\RegisteredApplications" "Zor") {
-    $left += "RegisteredApplications\Zor "
+  if (RegValue "HKCU:\Software\RegisteredApplications" "Zorcrate") {
+    $left += "RegisteredApplications\Zorcrate "
   }
-  if (Test-Path "HKCU:\Software\Classes\Applications\zor-gui.exe") {
-    $left += "Applications\zor-gui.exe "
+  if (Test-Path "HKCU:\Software\Classes\Applications\zorcrate-gui.exe") {
+    $left += "Applications\zorcrate-gui.exe "
   }
   Check "после отмены не осталось записей" ($left -eq "") $left
 
@@ -490,9 +490,9 @@ try {
 } finally {
   # Восстановить то, что было: обычно связей не было вовсе, и тогда
   # достаточно отмены.
-  & $zor assoc off 2>&1 | Out-Null
+  & $zorcrate assoc off 2>&1 | Out-Null
   if ($wasOffered.Count) {
-    & $zor assoc on @wasOffered 2>&1 | Out-Null
+    & $zorcrate assoc on @wasOffered 2>&1 | Out-Null
   }
 }
 

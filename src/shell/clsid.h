@@ -13,15 +13,15 @@
 #include <guiddef.h>
 
 // {C143C3F5-18A5-4D9B-A963-EB4DFD72153C}
-inline constexpr GUID kZorCommandClsid = {
+inline constexpr GUID kZorcrateCommandClsid = {
     0xC143C3F5,
     0x18A5,
     0x4D9B,
     {0xA9, 0x63, 0xEB, 0x4D, 0xFD, 0x72, 0x15, 0x3C}};
 
-inline constexpr wchar_t kZorCommandClsidText[] =
+inline constexpr wchar_t kZorcrateCommandClsidText[] =
     L"{C143C3F5-18A5-4D9B-A963-EB4DFD72153C}";
 
 // Имя раздела, под которым команды попадают в меню. Одно и то же для
 // файлов и для папок.
-inline constexpr wchar_t kZorVerbName[] = L"Zor";
+inline constexpr wchar_t kZorcrateVerbName[] = L"Zorcrate";

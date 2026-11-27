@@ -1,13 +1,13 @@
 // main.cpp — точка входа графической программы.
 //
-//   zor-gui.exe <архив>              открыть
-//   zor-gui.exe --extract <архив>    распаковать, спросив куда
-//   zor-gui.exe --extract-here <а>   распаковать рядом с архивом
-//   zor-gui.exe --extract-to <а>     распаковать в папку с именем архива
-//   zor-gui.exe --test <архив>       проверить целостность
-//   zor-gui.exe --add <пути...>      диалог создания архива
-//   zor-gui.exe --add-zip <пути...>  сразу zip с предложенным именем
-//   zor-gui.exe ... --list <файл>    добавить пути из файла
+//   zorcrate-gui.exe <архив>              открыть
+//   zorcrate-gui.exe --extract <архив>    распаковать, спросив куда
+//   zorcrate-gui.exe --extract-here <а>   распаковать рядом с архивом
+//   zorcrate-gui.exe --extract-to <а>     распаковать в папку с именем архива
+//   zorcrate-gui.exe --test <архив>       проверить целостность
+//   zorcrate-gui.exe --add <пути...>      диалог создания архива
+//   zorcrate-gui.exe --add-zip <пути...>  сразу zip с предложенным именем
+//   zorcrate-gui.exe ... --list <файл>    добавить пути из файла
 //
 // Доводы, кроме первого, подаёт расширение оболочки: пункты меню
 // Проводника запускают эту же программу.
@@ -68,9 +68,9 @@ std::vector<std::wstring> ReadListFile(const std::wstring& path) {
   return paths;
 }
 
-zor::gui::StartupRequest ParseCommandLine() {
-  using zor::gui::StartupAction;
-  zor::gui::StartupRequest request;
+zorcrate::gui::StartupRequest ParseCommandLine() {
+  using zorcrate::gui::StartupAction;
+  zorcrate::gui::StartupRequest request;
 
   // Командная строка разбирается штатным средством системы, а не вручную.
   //
@@ -135,10 +135,10 @@ zor::gui::StartupRequest ParseCommandLine() {
 // что-нибудь новое это не может по устройству, см. assoc.h — в том
 // числе и поэтому делается молча и без вопросов.
 void RefreshOwnAssociations() {
-  auto gui = zor::win::GuiExecutablePath();
+  auto gui = zorcrate::win::GuiExecutablePath();
   if (!gui.ok()) return;
-  ZOR_UNUSED_OK(zor::win::RefreshFormats(
-      gui.value(), zor::win::RefreshScope::kThisCopyOnly));
+  ZORCRATE_UNUSED_OK(zorcrate::win::RefreshFormats(
+      gui.value(), zorcrate::win::RefreshScope::kThisCopyOnly));
 }
 
 }  // namespace
@@ -146,9 +146,9 @@ void RefreshOwnAssociations() {
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show_command) {
   RefreshOwnAssociations();
 
-  zor::gui::MainWindow window;
+  zorcrate::gui::MainWindow window;
   if (!window.Create(instance, show_command, ParseCommandLine())) {
-    MessageBoxW(nullptr, L"Не удалось создать окно программы.", L"Zor",
+    MessageBoxW(nullptr, L"Не удалось создать окно программы.", L"Zorcrate",
                 MB_OK | MB_ICONERROR);
     return 1;
   }

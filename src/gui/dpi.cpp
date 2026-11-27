@@ -1,6 +1,6 @@
 #include "dpi.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 namespace {
 
 using GetDpiForWindowProc = UINT(WINAPI*)(HWND);
@@ -65,4 +65,4 @@ HFONT CreateInterfaceFont(int dpi) {
   return CreateFontIndirectW(&font);
 }
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

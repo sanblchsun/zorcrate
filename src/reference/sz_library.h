@@ -1,8 +1,8 @@
-// zor_library.h — загрузка 7z.dll и опрос поддерживаемых форматов.
+// zorcrate_library.h — загрузка 7z.dll и опрос поддерживаемых форматов.
 //
 // Список форматов не задан в коде: он запрашивается у библиотеки через
 // GetNumberOfFormats/GetHandlerProperty2. Поэтому замена 7z.dll на более новую
-// версию добавляет форматы без пересборки Zor, а собранный список всегда
+// версию добавляет форматы без пересборки Zorcrate, а собранный список всегда
 // совпадает с тем, что реально умеет движок на машине пользователя.
 
 #pragma once
@@ -16,7 +16,7 @@
 #include "sz_abi.h"
 #include "sz_com.h"
 
-namespace zor {
+namespace zorcrate {
 
 // Описание одного формата архива, как его сообщает движок.
 struct FormatInfo {
@@ -37,7 +37,7 @@ struct FormatInfo {
 enum class DllSource {
   kNotLoaded,
   kExplicitPath,     // путь задан пользователем
-  kNextToExe,        // поставляется вместе с Zor — основной путь
+  kNextToExe,        // поставляется вместе с Zorcrate — основной путь
   kRegistry,         // установленный 7-Zip
   kProgramFiles,
 };
@@ -113,4 +113,4 @@ std::wstring NormalizeExtension(const std::wstring& ext);
 // Расширение из имени файла ("a.part1.rar" -> "rar"). Пустое, если нет точки.
 std::wstring ExtensionOf(const std::wstring& path);
 
-}  // namespace zor
+}  // namespace zorcrate

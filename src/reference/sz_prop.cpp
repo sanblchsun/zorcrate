@@ -2,7 +2,7 @@
 
 #include <cstring>
 
-namespace zor {
+namespace zorcrate {
 
 bool PropVariant::AsBool(bool fallback) const {
   switch (v_.vt) {
@@ -69,4 +69,4 @@ bool PropVariant::AsGuid(GUID* out) const {
   return true;
 }
 
-}  // namespace zor
+}  // namespace zorcrate

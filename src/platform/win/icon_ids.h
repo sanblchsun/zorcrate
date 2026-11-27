@@ -1,4 +1,4 @@
-// icon_ids.h — номера значков внутри zor-gui.exe.
+// icon_ids.h — номера значков внутри zorcrate-gui.exe.
 //
 // Числа нужны в двух местах сразу: в файле ресурсов графической
 // программы, который эти значки в неё кладёт, и в записи об ассоциациях,
@@ -19,10 +19,10 @@
 // форматы, а реестр при обновлении программы никто не переписывает —
 // у них просто сменились бы значки на чужие.
 
-#ifndef ZOR_PLATFORM_WIN_ICON_IDS_H_
-#define ZOR_PLATFORM_WIN_ICON_IDS_H_
+#ifndef ZORCRATE_PLATFORM_WIN_ICON_IDS_H_
+#define ZORCRATE_PLATFORM_WIN_ICON_IDS_H_
 
-#define IDI_ZOR         1
+#define IDI_ZORCRATE         1
 #define IDI_FORMAT_ZIP  2
 #define IDI_FORMAT_7Z   3
 #define IDI_FORMAT_RAR  4
@@ -33,4 +33,4 @@
 #define IDI_FORMAT_BZ2  9
 #define IDI_FORMAT_TGZ  10
 
-#endif  // ZOR_PLATFORM_WIN_ICON_IDS_H_
+#endif  // ZORCRATE_PLATFORM_WIN_ICON_IDS_H_

@@ -6,14 +6,14 @@
 # целевого каталога на реальной файловой системе.
 #
 # Запуск:
-#   scripts/windows/vm.sh put build-win/zor.exe C:/zortest/zor.exe
+#   scripts/windows/vm.sh put build-win/zorcrate.exe C:/zorcratetest/zorcrate.exe
 #   scripts/windows/vm.sh script tests/windows/run-checks.ps1
 
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$zor = "C:\zortest\zor.exe"
-$work = "C:\zortest\checks"
+$zorcrate = "C:\zorcratetest\zorcrate.exe"
+$work = "C:\zorcratetest\checks"
 $passed = 0
 $failed = 0
 
@@ -35,7 +35,7 @@ function Check($name, $condition, $detail = "") {
 # длиннее 260 символов, и обычное удаление на них останавливается. Это,
 # к слову, и есть причина, по которой такие пути вообще нужно уметь
 # обрабатывать — средства системы с ними не справляются.
-Set-Location C:\zortest
+Set-Location C:\zorcratetest
 Remove-Item -Recurse -Force -LiteralPath "\\?\$work" -ErrorAction SilentlyContinue
 if (Test-Path -LiteralPath "\\?\$work") {
   Write-Output "не удалось очистить рабочий каталог $work"
@@ -54,8 +54,8 @@ $deepPath = $deep -join "\"
 New-Item -ItemType Directory -Path ("\\?\$work\src\" + $deepPath) -Force | Out-Null
 Set-Content -LiteralPath ("\\?\$work\src\" + $deepPath + "\файл.txt") -Value "глубоко" -Encoding UTF8
 
-& $zor a long.zip src -q | Out-Null
-& $zor x long.zip -o longout -q | Out-Null
+& $zorcrate a long.zip src -q | Out-Null
+& $zorcrate x long.zip -o longout -q | Out-Null
 $restored = @(Get-ChildItem -Recurse -File -LiteralPath "\\?\$work\longout" -ErrorAction SilentlyContinue)
 $longest = ($restored | Sort-Object { $_.FullName.Length } -Descending | Select-Object -First 1)
 Check "файл с путём длиннее 260 символов распакован" ($restored.Count -ge 1) `
@@ -88,12 +88,12 @@ foreach ($name in @("../../../ПОБЕГ.txt", "..\..\..\ПОБЕГ2.txt",
 }
 $evil.Dispose()
 
-$marks = @("$work\ПОБЕГ.txt", "C:\zortest\ПОБЕГ.txt", "C:\ПОБЕГ.txt",
-           "C:\zortest\ПОБЕГ2.txt", "C:\Windows\Temp\ПОБЕГ3.txt")
+$marks = @("$work\ПОБЕГ.txt", "C:\zorcratetest\ПОБЕГ.txt", "C:\ПОБЕГ.txt",
+           "C:\zorcratetest\ПОБЕГ2.txt", "C:\Windows\Temp\ПОБЕГ3.txt")
 foreach ($m in $marks) { Remove-Item -LiteralPath $m -Force -ErrorAction SilentlyContinue }
 
 New-Item -ItemType Directory slipout -Force | Out-Null
-& $zor x evil.zip -o slipout -q 2>&1 | Out-Null
+& $zorcrate x evil.zip -o slipout -q 2>&1 | Out-Null
 
 $escaped = @($marks | Where-Object { Test-Path -LiteralPath $_ })
 Check "ни один файл не вышел за целевой каталог" ($escaped.Count -eq 0) `
@@ -113,8 +113,8 @@ foreach ($f in Get-ChildItem attrs) { $f.LastWriteTimeUtc = $stamp }
 (Get-Item attrs\скрытый.txt).Attributes = "Hidden"
 (Get-Item attrs\только_чтение.txt).Attributes = "ReadOnly"
 
-& $zor a attrs.zip attrs -q | Out-Null
-& $zor x attrs.zip -o attrs_back -q | Out-Null
+& $zorcrate a attrs.zip attrs -q | Out-Null
+& $zorcrate x attrs.zip -o attrs_back -q | Out-Null
 
 $back = @(Get-ChildItem attrs_back\attrs -Force)
 $times = @($back | Where-Object { $_.LastWriteTimeUtc -eq $stamp })
@@ -145,14 +145,14 @@ $psCount = @($psZip.Entries | Where-Object { $_.Length -gt 0 -or -not $_.FullNam
 $psZip.Dispose()
 
 Remove-Item -Recurse -Force from_ps -ErrorAction SilentlyContinue
-& $zor x by_ps.zip -o from_ps -q | Out-Null
+& $zorcrate x by_ps.zip -o from_ps -q | Out-Null
 $fromPs = @(Get-ChildItem -Recurse -File from_ps)
 Check "архив Windows прочитан нашей программой" ($fromPs.Count -eq $psCount) `
       "распаковано $($fromPs.Count), в архиве записей $psCount"
 
 # Отличие в нашу пользу: скрытые файлы при архивации не теряются.
 Remove-Item -Force ours_hidden.zip -ErrorAction SilentlyContinue
-& $zor a ours_hidden.zip attrs -q | Out-Null
+& $zorcrate a ours_hidden.zip attrs -q | Out-Null
 $oursZip = [IO.Compression.ZipFile]::OpenRead("$work\ours_hidden.zip")
 $hasHidden = @($oursZip.Entries | Where-Object { $_.FullName -like "*скрытый.txt" }).Count -eq 1
 $oursZip.Dispose()
@@ -168,7 +168,7 @@ Check "Проводник распознаёт наш архив" ($ns -ne $null
 Write-Output ""
 Write-Output "=== формат по расширению имени ==="
 # Формат создаваемого архива задаётся расширением. Расширение, которого
-# Zor не создаёт, прежде молча давало zip под чужим именем: такой файл
+# Zorcrate не создаёт, прежде молча давало zip под чужим именем: такой файл
 # читала только наша же программа, а для всех остальных он был
 # испорченным. Теперь это отказ.
 Remove-Item -Recurse -Force fmt -ErrorAction SilentlyContinue
@@ -177,7 +177,7 @@ Set-Content -LiteralPath "fmt\файл.txt" -Value "содержимое" -Encod
 
 foreach ($name in @("проба.gz", "проба.rar", "проба.tar.bz2", "проба")) {
   Remove-Item -Force -LiteralPath $name -ErrorAction SilentlyContinue
-  $message = (& $zor a $name fmt -q 2>&1 | Out-String)
+  $message = (& $zorcrate a $name fmt -q 2>&1 | Out-String)
   $code = $LASTEXITCODE
   Check "«$name» — отказ, а не zip с чужим именем" `
         ($code -eq 2 -and -not (Test-Path -LiteralPath $name)) `
@@ -198,7 +198,7 @@ $magic = @{
 }
 foreach ($name in @("годно.zip", "годно.7z", "годно.tar", "годно.tar.gz")) {
   Remove-Item -Force -LiteralPath $name -ErrorAction SilentlyContinue
-  & $zor a $name fmt -q | Out-Null
+  & $zorcrate a $name fmt -q | Out-Null
   $created = $LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $name)
   $right = $false
   if ($created) {
@@ -227,8 +227,8 @@ New-Item -ItemType Directory names -Force | Out-Null
 foreach ($n in @("документ.txt", "文件.txt", "ملف.txt", "αρχείο.txt", "plain.txt")) {
   Set-Content -LiteralPath "names\$n" -Value "содержимое $n" -Encoding UTF8
 }
-& $zor a names.zip names -q | Out-Null
-& $zor x names.zip -o names_back -q | Out-Null
+& $zorcrate a names.zip names -q | Out-Null
+& $zorcrate x names.zip -o names_back -q | Out-Null
 $restoredNames = @(Get-ChildItem -Recurse -File names_back)
 Check "имена на разных языках сохранены" ($restoredNames.Count -eq 5) `
       "восстановлено: $($restoredNames.Count) из 5"

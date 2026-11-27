@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <cwctype>
 
-namespace zor {
+namespace zorcrate {
 namespace {
 
 constexpr wchar_t kDllName[] = L"7z.dll";
@@ -16,7 +16,7 @@ std::wstring ToLower(std::wstring s) {
   return s;
 }
 
-// Каталог, в котором лежит наш exe. Основной путь поиска движка: Zor
+// Каталог, в котором лежит наш exe. Основной путь поиска движка: Zorcrate
 // поставляется вместе с 7z.dll, чтобы работать как переносимая программа.
 std::wstring ExeDirectory() {
   std::wstring buf(MAX_PATH, L'\0');
@@ -196,7 +196,7 @@ bool Library::Load(std::wstring* error) {
   if (error) {
     *error = L"не удалось загрузить движок архивов 7z.dll. Проверены пути:" +
              tried +
-             L"\n\nПоложите 7z.dll рядом с zor.exe либо укажите путь "
+             L"\n\nПоложите 7z.dll рядом с zorcrate.exe либо укажите путь "
              L"параметром --engine.";
   }
   return false;
@@ -219,7 +219,7 @@ bool Library::LoadFrom(const std::wstring& dll_path, std::wstring* error) {
     if (error) {
       *error = L"ошибка загрузки, код " + std::to_wstring(code);
       if (code == ERROR_BAD_EXE_FORMAT) {
-        *error += L" (разрядность библиотеки не совпадает с разрядностью Zor)";
+        *error += L" (разрядность библиотеки не совпадает с разрядностью Zorcrate)";
       }
     }
     return false;
@@ -435,4 +435,4 @@ std::wstring ExtensionOf(const std::wstring& path) {
   return ToLower(path.substr(dot + 1));
 }
 
-}  // namespace zor
+}  // namespace zorcrate

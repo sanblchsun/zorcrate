@@ -12,8 +12,8 @@
   * чтение нашим же разбором: суммы должны совпасть с тем, что видит 7-Zip;
   * метаданные: время изменения и права.
 
-    scripts/verify-7z-writer.py build-native/zor_archive_tool \\
-                                build-native/zor_probe
+    scripts/verify-7z-writer.py build-native/zorcrate_archive_tool \\
+                                build-native/zorcrate_probe
 """
 
 import hashlib

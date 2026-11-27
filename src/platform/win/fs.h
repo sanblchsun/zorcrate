@@ -1,4 +1,4 @@
-// fs.h — файловая система Windows для ядра Zor.
+// fs.h — файловая система Windows для ядра Zorcrate.
 //
 // Ядро работает с UTF-8, Windows API — с UTF-16, поэтому здесь же живёт
 // конвертация. Второй вопрос этого слоя — длинные пути: обычные вызовы
@@ -7,7 +7,7 @@
 // отключает нормализацию.
 //
 // Обезвреживание путей из архива здесь не делается — это задача ядра,
-// см. zor/archive/path.h.
+// см. zorcrate/archive/path.h.
 
 #pragma once
 
@@ -15,11 +15,11 @@
 #include <string>
 #include <vector>
 
-#include "zor/archive/entry.h"
-#include "zor/io/stream.h"
-#include "zor/zor_status.h"
+#include "zorcrate/archive/entry.h"
+#include "zorcrate/io/stream.h"
+#include "zorcrate/zorcrate_status.h"
 
-namespace zor::win {
+namespace zorcrate::win {
 
 // --------------------------------------------------------------------------
 // Кодировки
@@ -37,7 +37,7 @@ std::string WideToUtf8(const std::wstring& text);
 std::wstring ToExtendedPath(const std::wstring& path);
 
 // Каталог, в котором лежит запущенная программа. Рядом с ней ищутся
-// zor-gui.exe и zor-shell.dll: путь, записанный при установке, разошёлся
+// zorcrate-gui.exe и zorcrate-shell.dll: путь, записанный при установке, разошёлся
 // бы с правдой после переноса.
 std::wstring ProgramDirectory();
 
@@ -104,4 +104,4 @@ Result<WriterPtr> CreateFileWriter(const std::wstring& path);
 // где заголовки переписываются после сжатия данных.
 Result<SeekableWriterPtr> CreateSeekableFileWriter(const std::wstring& path);
 
-}  // namespace zor::win
+}  // namespace zorcrate::win

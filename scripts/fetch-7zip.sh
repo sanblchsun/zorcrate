@@ -6,7 +6,7 @@
 
 set -euo pipefail
 
-VERSION="${ZOR_7ZIP_VERSION:-2603}"   # 26.03
+VERSION="${ZORCRATE_7ZIP_VERSION:-2603}"   # 26.03
 BASE_URL="https://www.7-zip.org/a"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -43,4 +43,4 @@ fetch_arch x86 "7z${VERSION}.exe"     "${repo_root}/runtime/x86"
 
 echo
 echo "Готово. Лицензия 7-Zip: licenses/7-Zip-License.txt"
-echo "ВАЖНО: этот файл обязателен при распространении Zor (см. NOTICE)."
+echo "ВАЖНО: этот файл обязателен при распространении Zorcrate (см. NOTICE)."

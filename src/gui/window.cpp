@@ -17,28 +17,28 @@
 #include "platform/win/fs.h"
 #include "resource.h"
 #include "theme.h"
-#include "zor_version.h"
+#include "zorcrate_version.h"
 #include "dpi.h"
-#include "zor/format/sevenzip/sevenzip_writer.h"
-#include "zor/format/zip/zip_writer.h"
-#include "zor/archive/dos_time.h"
-#include "zor/format/cab/cab_reader.h"
-#include "zor/format/iso/iso_reader.h"
-#include "zor/format/packed/packed_reader.h"
-#ifdef ZOR_HAVE_UNRAR
-#include "zor/format/rar/rar_reader.h"
+#include "zorcrate/format/sevenzip/sevenzip_writer.h"
+#include "zorcrate/format/zip/zip_writer.h"
+#include "zorcrate/archive/dos_time.h"
+#include "zorcrate/format/cab/cab_reader.h"
+#include "zorcrate/format/iso/iso_reader.h"
+#include "zorcrate/format/packed/packed_reader.h"
+#ifdef ZORCRATE_HAVE_UNRAR
+#include "zorcrate/format/rar/rar_reader.h"
 #endif
-#include "zor/format/sevenzip/sevenzip_reader.h"
-#include "zor/format/tar/tar_reader.h"
-#include "zor/codec/deflate.h"
-#include "zor/format/tar/tar_writer.h"
-#include "zor/format/zip/zip_reader.h"
+#include "zorcrate/format/sevenzip/sevenzip_reader.h"
+#include "zorcrate/format/tar/tar_reader.h"
+#include "zorcrate/codec/deflate.h"
+#include "zorcrate/format/tar/tar_writer.h"
+#include "zorcrate/format/zip/zip_reader.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 namespace {
 
-constexpr wchar_t kWindowClass[] = L"ZorMainWindow";
-constexpr wchar_t kAppTitle[] = L"Zor";
+constexpr wchar_t kWindowClass[] = L"ZorcrateMainWindow";
+constexpr wchar_t kAppTitle[] = L"Zorcrate";
 
 // Столбцы списка файлов.
 enum Column {
@@ -903,7 +903,7 @@ bool MainWindow::Impl::OpenArchive(const std::wstring& path,
   {
     auto got = source.value()->Read(probe, sizeof(probe));
     if (got.ok()) probe_size = got.value();
-    ZOR_UNUSED_OK(source.value()->Seek(0));
+    ZORCRATE_UNUSED_OK(source.value()->Seek(0));
   }
 
   // Источник пароля создаётся один раз и в основном потоке: он заводит
@@ -931,7 +931,7 @@ bool MainWindow::Impl::OpenArchive(const std::wstring& path,
     opened = cab::Open(source.value().get(), options);
   } else if (iso::LooksLikeIso(source.value().get())) {
     opened = iso::Open(source.value().get(), options);
-#ifdef ZOR_HAVE_UNRAR
+#ifdef ZORCRATE_HAVE_UNRAR
   } else if (rar::LooksLikeRar(probe, probe_size)) {
     // RAR открывается по пути: распаковщик RARLAB работает с файлом сам.
     opened = rar::Open(win::WideToUtf8(path), options);
@@ -1769,7 +1769,7 @@ void MainWindow::Impl::OnCommand(int id) {
 
     case IDM_HELP_ABOUT: {
       const std::wstring about =
-          L"Zor " + std::wstring(zor::kZorVersionWide) +
+          L"Zorcrate " + std::wstring(zorcrate::kZorcrateVersionWide) +
           L"\n\nПростой бесплатный архиватор.\n"
           L"Читает zip, 7z, rar, tar, iso, cab, gz и bz2;\n"
           L"создаёт zip, 7z, tar и tar.gz.";
@@ -1853,11 +1853,11 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
   // крупный сама, но рисунок, выверенный под 16 точек, лежит в файле
   // готовым, и незачем портить его растягиванием.
   window_class.hIcon = static_cast<HICON>(LoadImageW(
-      instance, MAKEINTRESOURCEW(IDI_ZOR), IMAGE_ICON,
+      instance, MAKEINTRESOURCEW(IDI_ZORCRATE), IMAGE_ICON,
       GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
       LR_DEFAULTCOLOR));
   window_class.hIconSm = static_cast<HICON>(LoadImageW(
-      instance, MAKEINTRESOURCEW(IDI_ZOR), IMAGE_ICON,
+      instance, MAKEINTRESOURCEW(IDI_ZORCRATE), IMAGE_ICON,
       GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
       LR_DEFAULTCOLOR));
   if (window_class.hIcon == nullptr) {
@@ -1909,7 +1909,7 @@ bool MainWindow::Impl::Create(HINSTANCE instance, int show_command,
 
   HMENU tools_menu = CreatePopupMenu();
   AppendMenuW(tools_menu, MF_STRING, IDM_TOOLS_ASSOC,
-              L"&Связать форматы с Zor...");
+              L"&Связать форматы с Zorcrate...");
   AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(tools_menu),
               L"С&ервис");
 
@@ -1991,4 +1991,4 @@ bool MainWindow::Create(HINSTANCE instance, int show_command,
 
 int MainWindow::RunMessageLoop() { return impl_->RunMessageLoop(); }
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

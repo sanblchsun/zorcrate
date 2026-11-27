@@ -1,14 +1,14 @@
-// setup_main.cpp — установщик Zor.
+// setup_main.cpp — установщик Zorcrate.
 //
-//   zor-setup.exe                      окно установки
-//   zor-setup.exe /silent              поставить без вопросов
+//   zorcrate-setup.exe                      окно установки
+//   zorcrate-setup.exe /silent              поставить без вопросов
 //     /dir=<каталог>   куда ставить
 //     /all | /user     для всех пользователей или только для себя
 //     /no-assoc        не связывать расширения
 //     /no-menu         без команд в меню Проводника
 //     /no-startmenu    без ярлыка
-//   zor-setup.exe /?                   справка по ключам
-//   zor-setup.exe /machine-stage …     внутреннее: часть с правами
+//   zorcrate-setup.exe /?                   справка по ключам
+//   zorcrate-setup.exe /machine-stage …     внутреннее: часть с правами
 //
 // Запущенная из cmd, молчаливая установка рассказывает о себе в ту же
 // консоль и заканчивается кодом выхода, см. kExit* ниже. Своей консоли
@@ -37,12 +37,12 @@
 #include "platform/win/install.h"
 #include "setup/payload.h"
 #include "shell/registration.h"
-#include "zor_version.h"
+#include "zorcrate_version.h"
 
 namespace {
 
-using zor::win::InstallOptions;
-using zor::win::InstallScope;
+using zorcrate::win::InstallOptions;
+using zorcrate::win::InstallScope;
 
 enum : int {
   IDC_SCOPE_ALL = 101,
@@ -129,7 +129,7 @@ Arguments ParseArguments() {
 
   if (!directory_given || result.options.directory.empty()) {
     result.options.directory =
-        zor::win::DefaultDirectory(result.options.scope);
+        zorcrate::win::DefaultDirectory(result.options.scope);
   }
   return result;
 }
@@ -148,21 +148,21 @@ void WriteLog(const std::wstring& message);
 
 // Часть, которой нужны права на машинной установке: файлы, запись о
 // программе, ярлык, команды меню.
-zor::Status InstallFiles(const InstallOptions& options) {
-  if (!zor::win::CreateDirectories(options.directory)) {
-    return zor::Fail(zor::Error::kIoWrite,
+zorcrate::Status InstallFiles(const InstallOptions& options) {
+  if (!zorcrate::win::CreateDirectories(options.directory)) {
+    return zorcrate::Fail(zorcrate::Error::kIoWrite,
                      "не создан каталог " +
-                         zor::win::WideToUtf8(options.directory));
+                         zorcrate::win::WideToUtf8(options.directory));
   }
 
   // Установка поверх прежней: файл, загруженный в чужой процесс,
-  // система перезаписать не даёт, а zor-shell.dll Проводник держит
+  // система перезаписать не даёт, а zorcrate-shell.dll Проводник держит
   // внутри себя. Такие файлы убираются с дороги до распаковки — иначе
   // новый выпуск встаёт рядом с библиотекой от прежнего.
-  std::vector<zor::win::BusyFile> moved;
-  const zor::Status busy =
-      zor::win::MoveBusyFilesAside(options.directory, &moved);
-  for (const zor::win::BusyFile& file : moved) {
+  std::vector<zorcrate::win::BusyFile> moved;
+  const zorcrate::Status busy =
+      zorcrate::win::MoveBusyFilesAside(options.directory, &moved);
+  for (const zorcrate::win::BusyFile& file : moved) {
     std::wstring line = L"занятый файл убран с дороги: " + file.path;
     if (file.gone) {
       line += L" — и удалён";
@@ -172,23 +172,23 @@ zor::Status InstallFiles(const InstallOptions& options) {
     }
     WriteLog(line);
   }
-  ZOR_RETURN_IF_ERROR(busy);
+  ZORCRATE_RETURN_IF_ERROR(busy);
 
-  auto files = zor::setup::ExtractPayload(options.directory, nullptr, nullptr);
+  auto files = zorcrate::setup::ExtractPayload(options.directory, nullptr, nullptr);
   if (!files.ok()) return files.status();
 
-  ZOR_RETURN_IF_ERROR(
-      zor::win::WriteInstalledList(options.directory, files.value()));
-  ZOR_RETURN_IF_ERROR(zor::win::RegisterInstallation(options, zor::kZorVersionWide));
+  ZORCRATE_RETURN_IF_ERROR(
+      zorcrate::win::WriteInstalledList(options.directory, files.value()));
+  ZORCRATE_RETURN_IF_ERROR(zorcrate::win::RegisterInstallation(options, zorcrate::kZorcrateVersionWide));
 
   if (options.start_menu) {
-    ZOR_RETURN_IF_ERROR(zor::win::CreateStartMenuShortcut(options));
+    ZORCRATE_RETURN_IF_ERROR(zorcrate::win::CreateStartMenuShortcut(options));
   }
   if (options.shell_menu) {
-    ZOR_RETURN_IF_ERROR(zor::shell::RegisterMenu(
-        zor::win::JoinPath(options.directory, L"zor-shell.dll")));
+    ZORCRATE_RETURN_IF_ERROR(zorcrate::shell::RegisterMenu(
+        zorcrate::win::JoinPath(options.directory, L"zorcrate-shell.dll")));
   }
-  return zor::Status::Ok();
+  return zorcrate::Status::Ok();
 }
 
 // Увидит ли Проводник наши команды меню, если их записать.
@@ -204,13 +204,13 @@ bool MenuSupported() {
   return wow64 == FALSE;
 }
 
-zor::Status Validate(const InstallOptions& options) {
-  if (!zor::setup::HasPayload()) {
-    return zor::Fail(zor::Error::kInternal,
+zorcrate::Status Validate(const InstallOptions& options) {
+  if (!zorcrate::setup::HasPayload()) {
+    return zorcrate::Fail(zorcrate::Error::kInternal,
                      "этот установщик собран без поставляемых файлов");
   }
-  if (!zor::win::IsAbsolutePath(options.directory)) {
-    return zor::Fail(zor::Error::kInvalidArgument,
+  if (!zorcrate::win::IsAbsolutePath(options.directory)) {
+    return zorcrate::Fail(zorcrate::Error::kInvalidArgument,
                      "каталог установки должен быть полным путём");
   }
   if (options.scope == InstallScope::kCurrentUser && options.shell_menu) {
@@ -219,51 +219,51 @@ zor::Status Validate(const InstallOptions& options) {
     // куда может писать этот пользователь. Тогда Проводник любого другого
     // пользователя загружал бы внутрь себя файл, подменить который может
     // первый. Такую установку мы не делаем.
-    return zor::Fail(zor::Error::kInvalidArgument,
+    return zorcrate::Fail(zorcrate::Error::kInvalidArgument,
                      "команды меню Проводника ставятся только при установке "
                      "для всех пользователей");
   }
   if (options.shell_menu && !MenuSupported()) {
-    return zor::Fail(zor::Error::kUnsupported,
+    return zorcrate::Fail(zorcrate::Error::kUnsupported,
                      "это 32-разрядная сборка, а система 64-разрядная: "
                      "команды меню Проводник не увидит, поставьте сборку "
                      "x86_64");
   }
-  return zor::Status::Ok();
+  return zorcrate::Status::Ok();
 }
 
 // Весь порядок установки целиком.
-zor::Status Perform(const Arguments& arguments, HWND parent) {
+zorcrate::Status Perform(const Arguments& arguments, HWND parent) {
   const InstallOptions& options = arguments.options;
-  ZOR_RETURN_IF_ERROR(Validate(options));
+  ZORCRATE_RETURN_IF_ERROR(Validate(options));
 
   if (arguments.machine_stage) {
     // Нас уже запустили с правами; делаем ровно свою часть.
     return InstallFiles(options);
   }
 
-  if (options.scope == InstallScope::kAllUsers && !zor::win::Elevated()) {
-    auto code = zor::win::RunElevated(zor::win::ExecutablePath(),
+  if (options.scope == InstallScope::kAllUsers && !zorcrate::win::Elevated()) {
+    auto code = zorcrate::win::RunElevated(zorcrate::win::ExecutablePath(),
                                       StageArguments(options), parent);
     if (!code.ok()) return code.status();
     if (code.value() != kExitOk) {
-      return zor::Fail(zor::Error::kInternal,
+      return zorcrate::Fail(zorcrate::Error::kInternal,
                        "часть установки с правами администратора не удалась "
                        "(код " + std::to_string(code.value()) + ")");
     }
   } else {
-    ZOR_RETURN_IF_ERROR(InstallFiles(options));
+    ZORCRATE_RETURN_IF_ERROR(InstallFiles(options));
   }
 
-  const std::wstring gui = zor::win::JoinPath(options.directory, L"zor-gui.exe");
+  const std::wstring gui = zorcrate::win::JoinPath(options.directory, L"zorcrate-gui.exe");
   if (options.associate) {
-    std::vector<const zor::win::FormatAssociation*> formats;
-    for (const zor::win::FormatAssociation& format :
-         zor::win::KnownFormats()) {
+    std::vector<const zorcrate::win::FormatAssociation*> formats;
+    for (const zorcrate::win::FormatAssociation& format :
+         zorcrate::win::KnownFormats()) {
       formats.push_back(&format);
     }
-    ZOR_RETURN_IF_ERROR(zor::win::RegisterFormats(formats, gui));
-    return zor::Status::Ok();
+    ZORCRATE_RETURN_IF_ERROR(zorcrate::win::RegisterFormats(formats, gui));
+    return zorcrate::Status::Ok();
   }
 
   // Отметка снята — значит, новых связей не просили. Но те, что уже
@@ -276,8 +276,8 @@ zor::Status Perform(const Arguments& arguments, HWND parent) {
   // Поэтому записи уже связанных форматов переписываются всегда.
   // Ничего нового при этом не связывается, см. assoc.h.
   std::vector<std::wstring> refreshed;
-  const zor::Status status = zor::win::RefreshFormats(
-      gui, zor::win::RefreshScope::kRepoint, &refreshed);
+  const zorcrate::Status status = zorcrate::win::RefreshFormats(
+      gui, zorcrate::win::RefreshScope::kRepoint, &refreshed);
   if (!status.ok()) return status;
   if (!refreshed.empty()) {
     std::wstring listed;
@@ -287,7 +287,7 @@ zor::Status Perform(const Arguments& arguments, HWND parent) {
     }
     WriteLog(L"обновлены записи связанных расширений: " + listed);
   }
-  return zor::Status::Ok();
+  return zorcrate::Status::Ok();
 }
 
 // Молчаливая установка говорит о себе кодом выхода, но причину отказа
@@ -297,7 +297,7 @@ void WriteLog(const std::wstring& message) {
   // То же сообщение — в консоль запустившего, если она есть. Своей
   // консоли у оконной программы нет, и когда её запустили из
   // Проводника, здесь не происходит ничего.
-  zor::Console::Out().Line(message);
+  zorcrate::Console::Out().Line(message);
 
   std::wstring temp(MAX_PATH + 1, L'\0');
   const DWORD written =
@@ -305,14 +305,14 @@ void WriteLog(const std::wstring& message) {
   if (written == 0 || written > temp.size()) return;
   temp.resize(written);
 
-  const std::wstring path = zor::win::JoinPath(temp, L"zor-setup.log");
+  const std::wstring path = zorcrate::win::JoinPath(temp, L"zorcrate-setup.log");
   HANDLE file = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ,
                             nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL,
                             nullptr);
   if (file == INVALID_HANDLE_VALUE) return;
-  const std::string text = zor::win::WideToUtf8(message) + "\r\n";
+  const std::string text = zorcrate::win::WideToUtf8(message) + "\r\n";
   DWORD ignored = 0;
-  ZOR_UNUSED_OK(WriteFile(file, text.data(),
+  ZORCRATE_UNUSED_OK(WriteFile(file, text.data(),
                           static_cast<DWORD>(text.size()), &ignored, nullptr));
   CloseHandle(file);
 }
@@ -346,7 +346,7 @@ void UpdateMenuAvailability(HWND dialog) {
   if (!available) CheckDlgButton(dialog, IDC_SHELL_MENU, BST_UNCHECKED);
 
   const wchar_t* note =
-      L"Пункт «Zor»: открыть, извлечь, добавить в архив.";
+      L"Пункт «Zorcrate»: открыть, извлечь, добавить в архив.";
   if (!MenuSupported()) {
     note = L"Недоступно: это 32-разрядная сборка, а система 64-разрядная — "
            L"Проводник такие команды не видит.";
@@ -362,9 +362,9 @@ void UpdateMenuAvailability(HWND dialog) {
 void UpdateDirectory(HWND dialog, InstallScope previous) {
   wchar_t current[MAX_PATH + 1] = {};
   GetDlgItemTextW(dialog, IDC_DIRECTORY, current, MAX_PATH);
-  if (zor::win::DefaultDirectory(previous) == current) {
+  if (zorcrate::win::DefaultDirectory(previous) == current) {
     SetDlgItemTextW(dialog, IDC_DIRECTORY,
-                    zor::win::DefaultDirectory(ChosenScope(dialog)).c_str());
+                    zorcrate::win::DefaultDirectory(ChosenScope(dialog)).c_str());
   }
 }
 
@@ -373,7 +373,7 @@ void BrowseForDirectory(HWND dialog) {
   BROWSEINFOW info = {};
   info.hwndOwner = dialog;
   info.pszDisplayName = chosen;
-  info.lpszTitle = L"Куда поставить Zor";
+  info.lpszTitle = L"Куда поставить Zorcrate";
   info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_USENEWUI;
 
   LPITEMIDLIST picked = SHBrowseForFolderW(&info);
@@ -381,12 +381,12 @@ void BrowseForDirectory(HWND dialog) {
 
   wchar_t path[MAX_PATH + 1] = {};
   if (SHGetPathFromIDListW(picked, path)) {
-    // К выбранной папке дописывается «Zor»: человек указывает, где быть
+    // К выбранной папке дописывается «Zorcrate»: человек указывает, где быть
     // программе, а не какой каталог ею занять. Иначе выбор «Program
     // Files» рассыпал бы по нему наши файлы.
     std::wstring directory = path;
-    if (zor::win::FileName(directory) != L"Zor") {
-      directory = zor::win::JoinPath(directory, L"Zor");
+    if (zorcrate::win::FileName(directory) != L"Zorcrate") {
+      directory = zorcrate::win::JoinPath(directory, L"Zorcrate");
     }
     SetDlgItemTextW(dialog, IDC_DIRECTORY, directory.c_str());
   }
@@ -414,19 +414,19 @@ void Install(HWND dialog) {
   EnableWindow(GetDlgItem(dialog, IDOK), FALSE);
   SetStatus(dialog, L"Установка…");
 
-  const zor::Status status = Perform(*g_arguments, dialog);
+  const zorcrate::Status status = Perform(*g_arguments, dialog);
   if (!status.ok()) {
     EnableWindow(GetDlgItem(dialog, IDOK), TRUE);
     SetStatus(dialog, L"Не установлено.");
-    const std::wstring message = zor::win::Utf8ToWide(status.message());
-    MessageBoxW(dialog, message.c_str(), L"Установка Zor",
-                MB_OK | (status.code() == zor::Error::kCancelled
+    const std::wstring message = zorcrate::win::Utf8ToWide(status.message());
+    MessageBoxW(dialog, message.c_str(), L"Установка Zorcrate",
+                MB_OK | (status.code() == zorcrate::Error::kCancelled
                              ? MB_ICONINFORMATION
                              : MB_ICONWARNING));
     return;
   }
 
-  SetStatus(dialog, L"Готово: Zor в " + g_arguments->options.directory);
+  SetStatus(dialog, L"Готово: Zorcrate в " + g_arguments->options.directory);
   SetDlgItemTextW(dialog, IDCANCEL, L"Закрыть");
   // Кнопка установки больше не нужна: повторное нажатие поставило бы всё
   // заново, а это не то, чего ждут от окна с надписью «Готово».
@@ -441,14 +441,14 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
   // первое окно, и светлое окно перед тёмной программой выглядело бы
   // чужим.
   INT_PTR colored = 0;
-  if (zor::gui::HandleDialogMessage(dialog, message, wparam, lparam,
+  if (zorcrate::gui::HandleDialogMessage(dialog, message, wparam, lparam,
                                     &colored)) {
     return colored;
   }
 
   switch (message) {
     case WM_INITDIALOG: {
-      zor::gui::ApplyDialogTheme(dialog);
+      zorcrate::gui::ApplyDialogTheme(dialog);
       const InstallOptions& options = g_arguments->options;
       CheckDlgButton(dialog,
                      options.scope == InstallScope::kAllUsers ? IDC_SCOPE_ALL
@@ -463,8 +463,8 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
                      options.start_menu ? BST_CHECKED : BST_UNCHECKED);
       UpdateMenuAvailability(dialog);
 
-      zor::win::Installation found;
-      if (zor::win::FindInstallation(&found)) {
+      zorcrate::win::Installation found;
+      if (zorcrate::win::FindInstallation(&found)) {
         SetStatus(dialog, L"Уже стоит " + found.version + L" в " +
                               found.directory + L"; будет обновлён.");
         SetDlgItemTextW(dialog, IDOK, L"Обновить");
@@ -515,8 +515,8 @@ INT_PTR CALLBACK DialogProcedure(HWND dialog, UINT message, WPARAM wparam,
 }
 
 int ShowWindowFlow(HINSTANCE instance, Arguments* arguments) {
-  zor::gui::DialogBuilder builder(
-      std::wstring(L"Установка Zor ") + zor::kZorVersionWide, 284, 192);
+  zorcrate::gui::DialogBuilder builder(
+      std::wstring(L"Установка Zorcrate ") + zorcrate::kZorcrateVersionWide, 284, 192);
 
   builder.AddStatic(L"Простой бесплатный архиватор. Ничего постороннего не "
                     L"ставит и в сеть не выходит.",
@@ -534,9 +534,9 @@ int ShowWindowFlow(HINSTANCE instance, Arguments* arguments) {
   builder.AddEdit(IDC_DIRECTORY, 46, 88, 162, 12);
   builder.AddButton(L"Обзор…", IDC_BROWSE, 214, 88, 58, 12);
 
-  builder.AddCheckBox(L"Связать архивы с Zor: значки и открытие щелчком",
+  builder.AddCheckBox(L"Связать архивы с Zorcrate: значки и открытие щелчком",
                       IDC_ASSOCIATE, 12, 108, 260, 10);
-  builder.AddCheckBox(L"Команды Zor в контекстном меню Проводника",
+  builder.AddCheckBox(L"Команды Zorcrate в контекстном меню Проводника",
                       IDC_SHELL_MENU, 12, 122, 260, 10);
   builder.AddStatic(L"", IDC_MENU_NOTE, 22, 134, 250, 18);
   builder.AddCheckBox(L"Ярлык в меню «Пуск»", IDC_START_MENU, 12, 152, 260,
@@ -554,15 +554,15 @@ int ShowWindowFlow(HINSTANCE instance, Arguments* arguments) {
 }  // namespace
 
 // Справка по ключам. Та же и в окне, если консоли нет: человек,
-// запустивший «zor-setup.exe /?» двойным щелчком, тоже заслуживает
+// запустивший «zorcrate-setup.exe /?» двойным щелчком, тоже заслуживает
 // ответа.
 void ShowUsage() {
   const std::wstring text =
-      L"Установка Zor " + std::wstring(zor::kZorVersionWide) +
+      L"Установка Zorcrate " + std::wstring(zorcrate::kZorcrateVersionWide) +
       L"\n"
       L"\n"
-      L"  zor-setup.exe                   окно установки\n"
-      L"  zor-setup.exe /silent [ключи]   без вопросов, для сценариев\n"
+      L"  zorcrate-setup.exe                   окно установки\n"
+      L"  zorcrate-setup.exe /silent [ключи]   без вопросов, для сценариев\n"
       L"\n"
       L"Ключи:\n"
       L"  /all             для всех пользователей, в Program Files;\n"
@@ -578,27 +578,27 @@ void ShowUsage() {
       L"3 — отказано в правах администратора.\n"
       L"\n"
       L"Из cmd это выглядит так:\n"
-      L"  zor-setup.exe /silent /all /menu\n"
+      L"  zorcrate-setup.exe /silent /all /menu\n"
       L"  if errorlevel 1 echo установка не удалась\n"
       L"\n"
-      L"Ход установки идёт и в консоль, и в журнал %TEMP%\\zor-setup.log.";
+      L"Ход установки идёт и в консоль, и в журнал %TEMP%\\zorcrate-setup.log.";
 
-  if (zor::Console::Out().Available()) {
-    zor::Console::Out().Line(text);
+  if (zorcrate::Console::Out().Available()) {
+    zorcrate::Console::Out().Line(text);
     return;
   }
-  MessageBoxW(nullptr, text.c_str(), L"Установка Zor",
+  MessageBoxW(nullptr, text.c_str(), L"Установка Zorcrate",
               MB_OK | MB_ICONINFORMATION);
 }
 
 // Чем кончилась молчаливая установка — словами, а не только кодом.
-void ReportOutcome(const Arguments& arguments, const zor::Status& status) {
+void ReportOutcome(const Arguments& arguments, const zorcrate::Status& status) {
   if (status.ok()) {
-    WriteLog(L"готово: Zor " + std::wstring(zor::kZorVersionWide) +
+    WriteLog(L"готово: Zorcrate " + std::wstring(zorcrate::kZorcrateVersionWide) +
              L" поставлен в " + arguments.options.directory);
     return;
   }
-  WriteLog(L"ошибка: " + zor::win::Utf8ToWide(status.message()));
+  WriteLog(L"ошибка: " + zorcrate::win::Utf8ToWide(status.message()));
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
@@ -611,26 +611,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
   if (arguments.bad) {
     if (!arguments.silent) {
-      MessageBoxW(nullptr, arguments.complaint.c_str(), L"Установка Zor",
+      MessageBoxW(nullptr, arguments.complaint.c_str(), L"Установка Zorcrate",
                   MB_OK | MB_ICONWARNING);
     }
     WriteLog(L"ошибка в доводах: " + arguments.complaint);
-    WriteLog(L"ключи перечисляет «zor-setup.exe /?»");
+    WriteLog(L"ключи перечисляет «zorcrate-setup.exe /?»");
     return kExitBadArguments;
   }
 
   if (!arguments.silent) return ShowWindowFlow(instance, &arguments);
 
   if (!arguments.machine_stage) {
-    WriteLog(L"установка Zor " + std::wstring(zor::kZorVersionWide) + L": " +
+    WriteLog(L"установка Zorcrate " + std::wstring(zorcrate::kZorcrateVersionWide) + L": " +
              (arguments.options.scope == InstallScope::kAllUsers
                   ? L"для всех пользователей"
                   : L"только для себя") +
              L", " + arguments.options.directory);
   }
 
-  const zor::Status status = Perform(arguments, nullptr);
+  const zorcrate::Status status = Perform(arguments, nullptr);
   ReportOutcome(arguments, status);
   if (status.ok()) return kExitOk;
-  return status.code() == zor::Error::kCancelled ? kExitCancelled : kExitFailed;
+  return status.code() == zorcrate::Error::kCancelled ? kExitCancelled : kExitFailed;
 }

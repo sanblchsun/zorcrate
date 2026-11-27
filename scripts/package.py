@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""package.py — собирает поставку Zor: переносимый архив и установщик.
+"""package.py — собирает поставку Zorcrate: переносимый архив и установщик.
 
     scripts/package.py                     все три архитектуры
     scripts/package.py --arch x86_64       одну
@@ -7,7 +7,7 @@
 
 Порядок работы такой, и он не случаен. Сначала собираются программы.
 Потом из них делается архив — своим же zip_writer, через
-build-native/zor_archive_tool. Потом этот архив проверяется чужой
+build-native/zorcrate_archive_tool. Потом этот архив проверяется чужой
 реализацией: модулем zipfile из Python, который читает его независимо и
 сверяет содержимое каждого файла с тем, что лежит на диске. И только
 после этого архив встраивается в установщик.
@@ -50,7 +50,7 @@ ARCHITECTURES = {
 
 # Что попадает в поставку. Средства разработки и эталонный стенд на
 # 7z.dll — не попадают: они нужны при разработке, а не пользователю.
-PROGRAMS = ["zor.exe", "zor-gui.exe", "zor-shell.dll", "zor-uninstall.exe"]
+PROGRAMS = ["zorcrate.exe", "zorcrate-gui.exe", "zorcrate-shell.dll", "zorcrate-uninstall.exe"]
 DOCUMENTS = ["README.md", "LICENSE", "NOTICE"]
 DOCUMENT_DIRECTORIES = ["licenses"]
 
@@ -114,11 +114,11 @@ def build_programs(arch, build_dir):
     run(["cmake", "--fresh", "-B", str(build_dir),
          f"-DCMAKE_TOOLCHAIN_FILE={ARCHITECTURES[arch]}",
          "-DCMAKE_BUILD_TYPE=Release",
-         "-DZOR_BUILD_TESTS=OFF",
-         "-DZOR_BUILD_TOOLS=OFF",
-         "-DZOR_REFERENCE_ENGINE=OFF"])
+         "-DZORCRATE_BUILD_TESTS=OFF",
+         "-DZORCRATE_BUILD_TOOLS=OFF",
+         "-DZORCRATE_REFERENCE_ENGINE=OFF"])
     run(["cmake", "--build", str(build_dir), "-j", jobs(), "--target",
-         "zor_cli", "zor_gui", "zor_shell", "zor_uninstall"])
+         "zorcrate_cli", "zorcrate_gui", "zorcrate_shell", "zorcrate_uninstall"])
 
 
 def check_imports(path):
@@ -158,13 +158,13 @@ def stage(build_dir, staging):
 
 
 def archive_tool():
-    tool = ROOT / "build-native" / "zor_archive_tool"
+    tool = ROOT / "build-native" / "zorcrate_archive_tool"
     if not tool.exists():
         # Нативная сборка — та, в которой ядро проверяется тестами и
         # санитайзерами; архив поставки собирается ею же.
         run(["cmake", "-B", "build-native", "-DCMAKE_BUILD_TYPE=Release"])
         run(["cmake", "--build", "build-native", "-j", jobs(), "--target",
-             "zor_archive_tool"])
+             "zorcrate_archive_tool"])
     return tool
 
 
@@ -217,11 +217,11 @@ def verify_zip(archive, root, prefix=""):
 def build_setup(build_dir, payload, destination):
     # Здесь --fresh не нужен: каталог только что настроен заново, а
     # добавление груза меняет лишь одну переменную.
-    run(["cmake", "-B", str(build_dir), f"-DZOR_SETUP_PAYLOAD={payload}"])
+    run(["cmake", "-B", str(build_dir), f"-DZORCRATE_SETUP_PAYLOAD={payload}"])
     run(["cmake", "--build", str(build_dir), "-j", jobs(), "--target",
-         "zor_setup"])
+         "zorcrate_setup"])
 
-    built = build_dir / "zor-setup.exe"
+    built = build_dir / "zorcrate-setup.exe"
     if built.stat().st_size <= payload.stat().st_size:
         sys.exit("установщик меньше груза: похоже, груз в него не попал")
     shutil.copy2(built, destination)
@@ -238,7 +238,7 @@ def checksums(destination):
     """
     lines = []
     files = [path for path in destination.parent.iterdir()
-             if path.is_file() and path.name.startswith("zor-")]
+             if path.is_file() and path.name.startswith("zorcrate-")]
     for path in sorted(files):
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         lines.append(f"{digest}  {path.name}")
@@ -249,7 +249,7 @@ def checksums(destination):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Поставка Zor")
+    parser = argparse.ArgumentParser(description="Поставка Zorcrate")
     parser.add_argument("--arch", nargs="+", default=list(ARCHITECTURES),
                         choices=list(ARCHITECTURES))
     parser.add_argument("--out", default=str(ROOT / "dist"))
@@ -264,7 +264,7 @@ def main():
         build_dir = ROOT / f"build-pack-{arch}"
         build_programs(arch, build_dir)
 
-        name = f"zor-{version}-{arch}"
+        name = f"zorcrate-{version}-{arch}"
         staging_root = build_dir / "stage"
         staging = staging_root / name
         stage(build_dir, staging)

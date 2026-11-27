@@ -1,5 +1,5 @@
 // inflate_tool.cpp — средство разработки: распаковывает поток deflate
-// ядром Zor. Нужно для сверки с эталонной реализацией (zlib).
+// ядром Zorcrate. Нужно для сверки с эталонной реализацией (zlib).
 //
 //   inflate_tool <raw|raw64|zlib|gzip> <вход> <выход>
 //
@@ -13,17 +13,17 @@
 #include <string>
 #include <vector>
 
-#include "zor/codec/inflate.h"
-#include "zor/io/file_stream.h"
-#include "zor/io/stream.h"
+#include "zorcrate/codec/inflate.h"
+#include "zorcrate/io/file_stream.h"
+#include "zorcrate/io/stream.h"
 
 namespace {
 
 // Замер чистой распаковки: данные читаются из памяти и выбрасываются,
 // чтобы в измерение не попали запуск процесса и запись на диск.
 int RunBenchmark(const std::string& wrapper_name, const char* path,
-                 int repeats, zor::DeflateWrapper wrapper) {
-  auto input = zor::OpenStdioFileReader(path);
+                 int repeats, zorcrate::DeflateWrapper wrapper) {
+  auto input = zorcrate::OpenStdioFileReader(path);
   if (!input.ok()) {
     std::fprintf(stderr, "ошибка: %s\n", input.status().message().c_str());
     return 1;
@@ -39,14 +39,14 @@ int RunBenchmark(const std::string& wrapper_name, const char* path,
   uint64_t produced = 0;
 
   for (int i = 0; i < repeats; ++i) {
-    zor::MemoryReader source(packed);
-    zor::NullWriter sink;
+    zorcrate::MemoryReader source(packed);
+    zorcrate::NullWriter sink;
 
-    zor::InflateOptions options;
+    zorcrate::InflateOptions options;
     options.wrapper = wrapper;
 
     const auto start = std::chrono::steady_clock::now();
-    auto stats = zor::Inflate(&source, &sink, options);
+    auto stats = zorcrate::Inflate(&source, &sink, options);
     const auto finish = std::chrono::steady_clock::now();
 
     if (!stats.ok()) {
@@ -80,17 +80,17 @@ int main(int argc, char** argv) {
   }
 
   const std::string wrapper_name = argv[1];
-  zor::InflateOptions options;
+  zorcrate::InflateOptions options;
 
   if (wrapper_name == "raw") {
-    options.wrapper = zor::DeflateWrapper::kRaw;
+    options.wrapper = zorcrate::DeflateWrapper::kRaw;
   } else if (wrapper_name == "zlib") {
-    options.wrapper = zor::DeflateWrapper::kZlib;
+    options.wrapper = zorcrate::DeflateWrapper::kZlib;
   } else if (wrapper_name == "gzip") {
-    options.wrapper = zor::DeflateWrapper::kGzip;
+    options.wrapper = zorcrate::DeflateWrapper::kGzip;
   } else if (wrapper_name == "raw64") {
     // Deflate64: окно 64 КБ и длинные совпадения.
-    options.wrapper = zor::DeflateWrapper::kRaw;
+    options.wrapper = zorcrate::DeflateWrapper::kRaw;
     options.deflate64 = true;
   } else {
     std::fprintf(stderr, "неизвестная оболочка: %s\n", wrapper_name.c_str());
@@ -102,26 +102,26 @@ int main(int argc, char** argv) {
                         options.wrapper);
   }
 
-  auto input = zor::OpenStdioFileReader(argv[2]);
+  auto input = zorcrate::OpenStdioFileReader(argv[2]);
   if (!input.ok()) {
     std::fprintf(stderr, "ошибка: %s\n", input.status().message().c_str());
     return 1;
   }
 
-  auto output = zor::CreateStdioFileWriter(argv[3]);
+  auto output = zorcrate::CreateStdioFileWriter(argv[3]);
   if (!output.ok()) {
     std::fprintf(stderr, "ошибка: %s\n", output.status().message().c_str());
     return 1;
   }
 
-  auto stats = zor::Inflate(input.value().get(), output.value().get(), options);
+  auto stats = zorcrate::Inflate(input.value().get(), output.value().get(), options);
   if (!stats.ok()) {
     std::fprintf(stderr, "ошибка распаковки: %s\n",
                  stats.status().message().c_str());
     return 1;
   }
 
-  ZOR_UNUSED_OK(output.value()->Flush());
+  ZORCRATE_UNUSED_OK(output.value()->Flush());
 
   std::fprintf(stderr, "прочитано %" PRIu64 ", записано %" PRIu64
                        ", остаток битов %u\n",

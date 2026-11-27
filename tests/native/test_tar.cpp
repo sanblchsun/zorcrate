@@ -7,9 +7,9 @@
 #include <string>
 #include <vector>
 
-#include "zor/archive/path.h"
-#include "zor/format/tar/tar_reader.h"
-#include "zor/io/stream.h"
+#include "zorcrate/archive/path.h"
+#include "zorcrate/format/tar/tar_reader.h"
+#include "zorcrate/io/stream.h"
 
 namespace {
 
@@ -160,17 +160,17 @@ class TarBuilder {
 };
 
 // Собирает все распакованные данные, чтобы их можно было проверить.
-class CollectingSink : public zor::ExtractSink {
+class CollectingSink : public zorcrate::ExtractSink {
  public:
-  zor::Result<zor::Writer*> BeginEntry(size_t, const zor::Entry& entry) override {
+  zorcrate::Result<zorcrate::Writer*> BeginEntry(size_t, const zorcrate::Entry& entry) override {
     if (!entry.has_content()) return nullptr;
-    writers_.push_back(std::make_unique<zor::MemoryWriter>());
+    writers_.push_back(std::make_unique<zorcrate::MemoryWriter>());
     paths_.push_back(entry.path);
     return writers_.back().get();
   }
 
-  zor::Status EndEntry(size_t, const zor::Entry&, const zor::Status&) override {
-    return zor::Status::Ok();
+  zorcrate::Status EndEntry(size_t, const zorcrate::Entry&, const zorcrate::Status&) override {
+    return zorcrate::Status::Ok();
   }
 
   std::string ContentOf(const std::string& path) const {
@@ -186,33 +186,33 @@ class CollectingSink : public zor::ExtractSink {
   size_t count() const { return paths_.size(); }
 
  private:
-  std::vector<std::unique_ptr<zor::MemoryWriter>> writers_;
+  std::vector<std::unique_ptr<zorcrate::MemoryWriter>> writers_;
   std::vector<std::string> paths_;
 };
 
 }  // namespace
 
-ZOR_TEST(Tar_читает_простой_архив) {
+ZORCRATE_TEST(Tar_читает_простой_архив) {
   TarBuilder builder;
   builder.AddFile("hello.txt", "world");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
 
-  ZOR_EXPECT_EQ(archive.value()->EntryCount(), size_t{1});
-  const zor::Entry& entry = archive.value()->EntryAt(0);
-  ZOR_EXPECT_EQ(entry.path, std::string("hello.txt"));
-  ZOR_EXPECT_EQ(entry.size, uint64_t{5});
+  ZORCRATE_EXPECT_EQ(archive.value()->EntryCount(), size_t{1});
+  const zorcrate::Entry& entry = archive.value()->EntryAt(0);
+  ZORCRATE_EXPECT_EQ(entry.path, std::string("hello.txt"));
+  ZORCRATE_EXPECT_EQ(entry.size, uint64_t{5});
 
   CollectingSink sink;
-  ZOR_EXPECT_OK(archive.value()->Extract({}, &sink));
-  ZOR_EXPECT_EQ(sink.ContentOf("hello.txt"), std::string("world"));
+  ZORCRATE_EXPECT_OK(archive.value()->Extract({}, &sink));
+  ZORCRATE_EXPECT_EQ(sink.ContentOf("hello.txt"), std::string("world"));
 }
 
-ZOR_TEST(Tar_склеивает_prefix_и_name_в_ustar) {
+ZORCRATE_TEST(Tar_склеивает_prefix_и_name_в_ustar) {
   // Так ustar хранит пути длиннее 100 символов.
   TarBuilder builder;
   {
@@ -224,15 +224,15 @@ ZOR_TEST(Tar_склеивает_prefix_и_name_в_ustar) {
   }
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
-  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path,
+  ZORCRATE_EXPECT_EQ(archive.value()->EntryAt(0).path,
                 std::string("deep/dir/file.txt"));
 }
 
-ZOR_TEST(Tar_игнорирует_prefix_в_архивах_v7) {
+ZORCRATE_TEST(Tar_игнорирует_prefix_в_архивах_v7) {
   // В v7 на месте prefix нет осмысленных данных, и принимать их за путь
   // нельзя.
   TarBuilder builder;
@@ -244,14 +244,14 @@ ZOR_TEST(Tar_игнорирует_prefix_в_архивах_v7) {
   builder.AddEntry(options, "ab");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
-  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path, std::string("file.txt"));
+  ZORCRATE_EXPECT_EQ(archive.value()->EntryAt(0).path, std::string("file.txt"));
 }
 
-ZOR_TEST(Tar_читает_размер_в_двоичном_виде) {
+ZORCRATE_TEST(Tar_читает_размер_в_двоичном_виде) {
   // Поле размера шириной 12 символов вмещает восьмеричное число до 8 ГБ.
   // Файлы крупнее записываются двоичным кодом со старшим битом — без его
   // поддержки большие архивы не читаются.
@@ -265,54 +265,54 @@ ZOR_TEST(Tar_читает_размер_в_двоичном_виде) {
   builder.AddEntry(options);
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
   // Данных в архиве нет, поэтому открытие обязано сообщить об обрыве, но
   // размер должен быть прочитан верно — это и проверяем через tolerate.
-  zor::OpenOptions tolerant;
+  zorcrate::OpenOptions tolerant;
   tolerant.tolerate_errors = true;
-  zor::MemoryReader source2(builder.data());
-  auto tolerant_archive = zor::tar::Open(&source2, tolerant);
-  ZOR_EXPECT_TRUE(tolerant_archive.ok());
+  zorcrate::MemoryReader source2(builder.data());
+  auto tolerant_archive = zorcrate::tar::Open(&source2, tolerant);
+  ZORCRATE_EXPECT_TRUE(tolerant_archive.ok());
   if (!tolerant_archive.ok()) return;
-  ZOR_EXPECT_EQ(tolerant_archive.value()->EntryCount(), size_t{1});
+  ZORCRATE_EXPECT_EQ(tolerant_archive.value()->EntryCount(), size_t{1});
   if (tolerant_archive.value()->EntryCount() == 0) return;
   // Размер урезан до фактически доступных данных, но разбор поля сработал:
   // восьмеричное чтение дало бы ноль или ошибку.
-  ZOR_EXPECT_TRUE(tolerant_archive.value()->info().warnings.size() > 0);
+  ZORCRATE_EXPECT_TRUE(tolerant_archive.value()->info().warnings.size() > 0);
 }
 
-ZOR_TEST(Tar_распознаёт_каталог_по_слэшу) {
+ZORCRATE_TEST(Tar_распознаёт_каталог_по_слэшу) {
   TarBuilder builder;
   builder.AddDir("mydir/");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
-  const zor::Entry& entry = archive.value()->EntryAt(0);
-  ZOR_EXPECT_TRUE(entry.is_dir());
+  const zorcrate::Entry& entry = archive.value()->EntryAt(0);
+  ZORCRATE_EXPECT_TRUE(entry.is_dir());
   // Завершающий слэш в пути не сохраняем: это признак типа, а не часть имени.
-  ZOR_EXPECT_EQ(entry.path, std::string("mydir"));
+  ZORCRATE_EXPECT_EQ(entry.path, std::string("mydir"));
 }
 
-ZOR_TEST(Tar_читает_символическую_ссылку) {
+ZORCRATE_TEST(Tar_читает_символическую_ссылку) {
   TarBuilder builder;
   builder.AddSymlink("link", "target.txt");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
-  const zor::Entry& entry = archive.value()->EntryAt(0);
-  ZOR_EXPECT_TRUE(entry.kind == zor::EntryKind::kSymlink);
-  ZOR_EXPECT_EQ(entry.link_target, std::string("target.txt"));
-  ZOR_EXPECT_FALSE(entry.has_content());
+  const zorcrate::Entry& entry = archive.value()->EntryAt(0);
+  ZORCRATE_EXPECT_TRUE(entry.kind == zorcrate::EntryKind::kSymlink);
+  ZORCRATE_EXPECT_EQ(entry.link_target, std::string("target.txt"));
+  ZORCRATE_EXPECT_FALSE(entry.has_content());
 }
 
-ZOR_TEST(Tar_читает_длинное_имя_GNU) {
+ZORCRATE_TEST(Tar_читает_длинное_имя_GNU) {
   const std::string long_name(300, 'a');
 
   TarBuilder builder;
@@ -322,15 +322,15 @@ ZOR_TEST(Tar_читает_длинное_имя_GNU) {
   builder.AddFile("short_placeholder", "abc");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
-  ZOR_EXPECT_EQ(archive.value()->EntryCount(), size_t{1});
-  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path, long_name);
+  ZORCRATE_EXPECT_EQ(archive.value()->EntryCount(), size_t{1});
+  ZORCRATE_EXPECT_EQ(archive.value()->EntryAt(0).path, long_name);
 }
 
-ZOR_TEST(Tar_читает_атрибуты_PAX) {
+ZORCRATE_TEST(Tar_читает_атрибуты_PAX) {
   // Записи PAX имеют вид "<длина> <ключ>=<значение>\n".
   const std::string path_record = "path=каталог/файл с пробелом.txt";
   const std::string time_record = "mtime=1700000000.123456789";
@@ -353,23 +353,23 @@ ZOR_TEST(Tar_читает_атрибуты_PAX) {
   builder.AddFile("placeholder", "ok");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
-  ZOR_EXPECT_EQ(archive.value()->EntryCount(), size_t{1});
+  ZORCRATE_EXPECT_EQ(archive.value()->EntryCount(), size_t{1});
 
-  const zor::Entry& entry = archive.value()->EntryAt(0);
-  ZOR_EXPECT_EQ(entry.path, std::string("каталог/файл с пробелом.txt"));
-  ZOR_EXPECT_TRUE(entry.modified.has_value());
+  const zorcrate::Entry& entry = archive.value()->EntryAt(0);
+  ZORCRATE_EXPECT_EQ(entry.path, std::string("каталог/файл с пробелом.txt"));
+  ZORCRATE_EXPECT_TRUE(entry.modified.has_value());
   if (entry.modified) {
-    ZOR_EXPECT_EQ(entry.modified->unix_seconds, int64_t{1700000000});
+    ZORCRATE_EXPECT_EQ(entry.modified->unix_seconds, int64_t{1700000000});
     // Наносекунды PAX обязаны сохраняться: иначе перепаковка теряет точность.
-    ZOR_EXPECT_EQ(entry.modified->nanoseconds, uint32_t{123456789});
+    ZORCRATE_EXPECT_EQ(entry.modified->nanoseconds, uint32_t{123456789});
   }
 }
 
-ZOR_TEST(Tar_отвергает_испорченную_контрольную_сумму) {
+ZORCRATE_TEST(Tar_отвергает_испорченную_контрольную_сумму) {
   TarBuilder builder;
   TarBuilder::Options options;
   options.name = "file.txt";
@@ -378,13 +378,13 @@ ZOR_TEST(Tar_отвергает_испорченную_контрольную_с
   builder.AddEntry(options, "ab");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
   // Контрольная сумма — единственный способ отличить заголовок от мусора.
-  ZOR_EXPECT_FALSE(archive.ok());
+  ZORCRATE_EXPECT_FALSE(archive.ok());
 }
 
-ZOR_TEST(Tar_сообщает_об_обрыве_внутри_данных) {
+ZORCRATE_TEST(Tar_сообщает_об_обрыве_внутри_данных) {
   TarBuilder builder;
   builder.AddFile("file.txt", std::string(1000, 'x'));
   builder.Finish();
@@ -393,15 +393,15 @@ ZOR_TEST(Tar_сообщает_об_обрыве_внутри_данных) {
   std::vector<uint8_t> truncated = builder.data();
   truncated.resize(kBlock + 100);
 
-  zor::MemoryReader source(truncated);
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_FALSE(archive.ok());
+  zorcrate::MemoryReader source(truncated);
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_FALSE(archive.ok());
   if (!archive.ok()) {
-    ZOR_EXPECT_TRUE(archive.status().code() == zor::Error::kUnexpectedEnd);
+    ZORCRATE_EXPECT_TRUE(archive.status().code() == zorcrate::Error::kUnexpectedEnd);
   }
 }
 
-ZOR_TEST(Tar_в_режиме_терпимости_читает_обрезанный_архив) {
+ZORCRATE_TEST(Tar_в_режиме_терпимости_читает_обрезанный_архив) {
   TarBuilder builder;
   builder.AddFile("good.txt", "ok");
   builder.AddFile("bad.txt", std::string(1000, 'x'));
@@ -410,117 +410,117 @@ ZOR_TEST(Tar_в_режиме_терпимости_читает_обрезанн�
   std::vector<uint8_t> truncated = builder.data();
   truncated.resize(2 * kBlock + 100);  // первый файл целый, второй обрезан
 
-  zor::OpenOptions options;
+  zorcrate::OpenOptions options;
   options.tolerate_errors = true;
 
-  zor::MemoryReader source(truncated);
-  auto archive = zor::tar::Open(&source, options);
+  zorcrate::MemoryReader source(truncated);
+  auto archive = zorcrate::tar::Open(&source, options);
   // Спасение данных из повреждённого архива — важнее строгости.
-  ZOR_EXPECT_TRUE(archive.ok());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
-  ZOR_EXPECT_TRUE(archive.value()->EntryCount() >= 1);
+  ZORCRATE_EXPECT_TRUE(archive.value()->EntryCount() >= 1);
   if (archive.value()->EntryCount() == 0) return;
-  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path, std::string("good.txt"));
-  ZOR_EXPECT_TRUE(archive.value()->info().warnings.size() > 0);
+  ZORCRATE_EXPECT_EQ(archive.value()->EntryAt(0).path, std::string("good.txt"));
+  ZORCRATE_EXPECT_TRUE(archive.value()->info().warnings.size() > 0);
 }
 
-ZOR_TEST(Tar_с_опасным_путём_обезвреживается) {
+ZORCRATE_TEST(Tar_с_опасным_путём_обезвреживается) {
   TarBuilder builder;
   builder.AddFile("../../../etc/passwd", "root");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
 
   // Путь из архива сохраняется как есть — это сведения о содержимом.
-  ZOR_EXPECT_EQ(archive.value()->EntryAt(0).path,
+  ZORCRATE_EXPECT_EQ(archive.value()->EntryAt(0).path,
                 std::string("../../../etc/passwd"));
 
   // Защита срабатывает при записи на диск.
   const auto safe =
-      zor::SanitizeArchivePath(archive.value()->EntryAt(0).path);
-  ZOR_EXPECT_TRUE(zor::PathStaysInside(safe.value));
-  ZOR_EXPECT_EQ(safe.value, std::string("etc/passwd"));
+      zorcrate::SanitizeArchivePath(archive.value()->EntryAt(0).path);
+  ZORCRATE_EXPECT_TRUE(zorcrate::PathStaysInside(safe.value));
+  ZORCRATE_EXPECT_EQ(safe.value, std::string("etc/passwd"));
 }
 
-ZOR_TEST(Tar_предел_числа_элементов_срабатывает) {
+ZORCRATE_TEST(Tar_предел_числа_элементов_срабатывает) {
   TarBuilder builder;
   for (int i = 0; i < 10; ++i) {
     builder.AddFile("file" + std::to_string(i), "x");
   }
   builder.Finish();
 
-  zor::OpenOptions options;
+  zorcrate::OpenOptions options;
   options.limits.max_entries = 5;
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, options);
-  ZOR_EXPECT_FALSE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, options);
+  ZORCRATE_EXPECT_FALSE(archive.ok());
   if (!archive.ok()) {
-    ZOR_EXPECT_TRUE(archive.status().code() == zor::Error::kLimitExceeded);
+    ZORCRATE_EXPECT_TRUE(archive.status().code() == zorcrate::Error::kLimitExceeded);
   }
 }
 
-ZOR_TEST(Tar_предел_размера_элемента_срабатывает) {
+ZORCRATE_TEST(Tar_предел_размера_элемента_срабатывает) {
   TarBuilder builder;
   builder.AddFile("big.bin", std::string(10000, 'z'));
   builder.Finish();
 
-  zor::OpenOptions options;
+  zorcrate::OpenOptions options;
   options.limits.max_entry_unpacked = 1000;
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, options);
-  ZOR_EXPECT_FALSE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, options);
+  ZORCRATE_EXPECT_FALSE(archive.ok());
 }
 
-ZOR_TEST(Tar_пустой_архив_из_нулевых_блоков) {
+ZORCRATE_TEST(Tar_пустой_архив_из_нулевых_блоков) {
   TarBuilder builder;
   builder.Finish();  // только завершающие блоки
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
   // В архиве нет элементов — это не tar, а пустые данные.
-  ZOR_EXPECT_FALSE(archive.ok());
+  ZORCRATE_EXPECT_FALSE(archive.ok());
 }
 
-ZOR_TEST(Tar_извлечение_одного_элемента) {
+ZORCRATE_TEST(Tar_извлечение_одного_элемента) {
   TarBuilder builder;
   builder.AddFile("a.txt", "aaa");
   builder.AddFile("b.txt", "bbb");
   builder.AddFile("c.txt", "ccc");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
 
-  zor::MemoryWriter out;
-  ZOR_EXPECT_OK(archive.value()->ExtractOne(1, &out));
-  ZOR_EXPECT_EQ(std::string(out.data().begin(), out.data().end()),
+  zorcrate::MemoryWriter out;
+  ZORCRATE_EXPECT_OK(archive.value()->ExtractOne(1, &out));
+  ZORCRATE_EXPECT_EQ(std::string(out.data().begin(), out.data().end()),
                 std::string("bbb"));
 }
 
-ZOR_TEST(Tar_проверка_целостности_не_пишет_данные) {
+ZORCRATE_TEST(Tar_проверка_целостности_не_пишет_данные) {
   TarBuilder builder;
   builder.AddFile("a.txt", "aaa");
   builder.Finish();
 
-  zor::MemoryReader source(builder.data());
-  auto archive = zor::tar::Open(&source, zor::OpenOptions());
-  ZOR_EXPECT_TRUE(archive.ok());
+  zorcrate::MemoryReader source(builder.data());
+  auto archive = zorcrate::tar::Open(&source, zorcrate::OpenOptions());
+  ZORCRATE_EXPECT_TRUE(archive.ok());
   if (!archive.ok()) return;
-  ZOR_EXPECT_OK(archive.value()->Test({}, nullptr));
+  ZORCRATE_EXPECT_OK(archive.value()->Test({}, nullptr));
 }
 
-ZOR_TEST(LooksLikeTar_опознаёт_формат) {
+ZORCRATE_TEST(LooksLikeTar_опознаёт_формат) {
   TarBuilder builder;
   builder.AddFile("file.txt", "x");
   builder.Finish();
-  ZOR_EXPECT_TRUE(zor::tar::LooksLikeTar(builder.data().data(),
+  ZORCRATE_EXPECT_TRUE(zorcrate::tar::LooksLikeTar(builder.data().data(),
                                          builder.data().size()));
 
   // Случайные данные не должны опознаваться как tar.
@@ -528,8 +528,8 @@ ZOR_TEST(LooksLikeTar_опознаёт_формат) {
   for (size_t i = 0; i < noise.size(); ++i) {
     noise[i] = static_cast<uint8_t>((i * 37 + 11) & 0xFF);
   }
-  ZOR_EXPECT_FALSE(zor::tar::LooksLikeTar(noise.data(), noise.size()));
+  ZORCRATE_EXPECT_FALSE(zorcrate::tar::LooksLikeTar(noise.data(), noise.size()));
 
   // Слишком короткие данные.
-  ZOR_EXPECT_FALSE(zor::tar::LooksLikeTar(builder.data().data(), 10));
+  ZORCRATE_EXPECT_FALSE(zorcrate::tar::LooksLikeTar(builder.data().data(), 10));
 }

@@ -10,7 +10,7 @@
 #include <string>
 #include <vector>
 
-namespace zor_test {
+namespace zorcrate_test {
 
 struct TestCase {
   const char* name;
@@ -41,64 +41,64 @@ inline std::string Describe(const std::string& value) {
 
 inline std::string Describe(bool value) { return value ? "true" : "false"; }
 
-}  // namespace zor_test
+}  // namespace zorcrate_test
 
-#define ZOR_TEST(name)                                             \
+#define ZORCRATE_TEST(name)                                             \
   static void name();                                              \
-  static ::zor_test::Registrar zor_registrar_##name(#name, name);  \
+  static ::zorcrate_test::Registrar zorcrate_registrar_##name(#name, name);  \
   static void name()
 
-#define ZOR_EXPECT_EQ(actual, expected)                                   \
+#define ZORCRATE_EXPECT_EQ(actual, expected)                                   \
   do {                                                                    \
-    const auto zor_a = (actual);                                          \
-    const auto zor_b = (expected);                                        \
-    if (!(zor_a == zor_b)) {                                              \
-      ::zor_test::ReportFailure(                                          \
+    const auto zorcrate_a = (actual);                                          \
+    const auto zorcrate_b = (expected);                                        \
+    if (!(zorcrate_a == zorcrate_b)) {                                              \
+      ::zorcrate_test::ReportFailure(                                          \
           __FILE__, __LINE__,                                             \
-          std::string(#actual) + " = " + ::zor_test::Describe(zor_a) +    \
-              ", ожидалось " + ::zor_test::Describe(zor_b));              \
+          std::string(#actual) + " = " + ::zorcrate_test::Describe(zorcrate_a) +    \
+              ", ожидалось " + ::zorcrate_test::Describe(zorcrate_b));              \
     }                                                                     \
   } while (false)
 
-#define ZOR_EXPECT_TRUE(expr)                                             \
+#define ZORCRATE_EXPECT_TRUE(expr)                                             \
   do {                                                                    \
     if (!(expr)) {                                                        \
-      ::zor_test::ReportFailure(__FILE__, __LINE__,                       \
+      ::zorcrate_test::ReportFailure(__FILE__, __LINE__,                       \
                                 std::string(#expr) + " ложно");           \
     }                                                                     \
   } while (false)
 
-#define ZOR_EXPECT_FALSE(expr)                                            \
+#define ZORCRATE_EXPECT_FALSE(expr)                                            \
   do {                                                                    \
     if ((expr)) {                                                         \
-      ::zor_test::ReportFailure(__FILE__, __LINE__,                       \
+      ::zorcrate_test::ReportFailure(__FILE__, __LINE__,                       \
                                 std::string(#expr) + " истинно");         \
     }                                                                     \
   } while (false)
 
 // Проверка, что операция ядра завершилась успешно: при ошибке печатает
 // сообщение из Status, иначе причина провала теста остаётся неизвестной.
-#define ZOR_EXPECT_OK(expr)                                               \
+#define ZORCRATE_EXPECT_OK(expr)                                               \
   do {                                                                    \
-    const auto zor_status = (expr);                                       \
-    if (!zor_status.ok()) {                                               \
-      ::zor_test::ReportFailure(                                          \
+    const auto zorcrate_status = (expr);                                       \
+    if (!zorcrate_status.ok()) {                                               \
+      ::zorcrate_test::ReportFailure(                                          \
           __FILE__, __LINE__,                                             \
-          std::string(#expr) + " вернуло ошибку: " + zor_status.message());\
+          std::string(#expr) + " вернуло ошибку: " + zorcrate_status.message());\
     }                                                                     \
   } while (false)
 
-#define ZOR_EXPECT_ERROR(expr, expected_code)                             \
+#define ZORCRATE_EXPECT_ERROR(expr, expected_code)                             \
   do {                                                                    \
-    const auto zor_status = (expr);                                       \
-    if (zor_status.ok()) {                                                \
-      ::zor_test::ReportFailure(__FILE__, __LINE__,                       \
+    const auto zorcrate_status = (expr);                                       \
+    if (zorcrate_status.ok()) {                                                \
+      ::zorcrate_test::ReportFailure(__FILE__, __LINE__,                       \
                                 std::string(#expr) + " неожидано успешно");\
-    } else if (zor_status.code() != (expected_code)) {                    \
-      ::zor_test::ReportFailure(                                          \
+    } else if (zorcrate_status.code() != (expected_code)) {                    \
+      ::zorcrate_test::ReportFailure(                                          \
           __FILE__, __LINE__,                                             \
           std::string(#expr) + " вернуло «" +                             \
-              ::zor::ErrorName(zor_status.code()) + "», ожидалось «" +    \
-              ::zor::ErrorName(expected_code) + "»");                     \
+              ::zorcrate::ErrorName(zorcrate_status.code()) + "», ожидалось «" +    \
+              ::zorcrate::ErrorName(expected_code) + "»");                     \
     }                                                                     \
   } while (false)

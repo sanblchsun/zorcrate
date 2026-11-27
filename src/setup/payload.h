@@ -1,7 +1,7 @@
 // payload.h — поставляемые файлы внутри самого установщика.
 //
 // Лежат они архивом zip в ресурсе, и распаковывает их тот же код, которым
-// Zor распаковывает любой другой архив: zip_reader и DiskSink. Выигрыш
+// Zorcrate распаковывает любой другой архив: zip_reader и DiskSink. Выигрыш
 // не только в размере — установщик вдвое меньше, — но и в проверке:
 // каждый запуск установщика читает наш же архив нашим же разборщиком, а
 // сам архив собирается нашим же zip_writer и сверяется с эталоном при
@@ -17,9 +17,9 @@
 #include <string>
 #include <vector>
 
-#include "zor/zor_status.h"
+#include "zorcrate/zorcrate_status.h"
 
-namespace zor::setup {
+namespace zorcrate::setup {
 
 // Есть ли груз в этом исполняемом файле. Собранный без груза установщик
 // ничего не поставит, и сказать об этом нужно сразу, а не на полпути.
@@ -38,4 +38,4 @@ Result<std::vector<std::wstring>> ExtractPayload(const std::wstring& directory,
 // Суммарный распакованный размер — чтобы предупредить о месте на диске.
 Result<uint64_t> PayloadSize();
 
-}  // namespace zor::setup
+}  // namespace zorcrate::setup

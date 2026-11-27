@@ -6,7 +6,7 @@
 lzma, он же liblzma), а распаковывает наш код, и результат сравнивается с
 исходником побайтно.
 
-    scripts/verify-lzma.py build-native/zor_lzma_tool
+    scripts/verify-lzma.py build-native/zorcrate_lzma_tool
 """
 
 import hashlib

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Сверяет записанные нами архивы tar с чужой реализацией.
 
-Zor собирает архив, модуль tarfile из Python его читает, и сравнивается
+Zorcrate собирает архив, модуль tarfile из Python его читает, и сравнивается
 всё, что tar хранит: имена, размеры, содержимое, права, время, тип
 записи и цель ссылки. Проверять свой писатель своим читателем
 бессмысленно — оба могут ошибаться одинаково.
@@ -17,7 +17,7 @@ Zor собирает архив, модуль tarfile из Python его чит�
 Если в системе есть GNU tar, архив дополнительно открывается им: это
 третья независимая реализация.
 
-    scripts/verify-tar-writer.py build-native/zor_archive_tool
+    scripts/verify-tar-writer.py build-native/zorcrate_archive_tool
 """
 
 import os
@@ -44,7 +44,7 @@ def build_tree(root, generator):
 
     put("простой.txt", "обычное содержимое\n".encode("utf-8"))
     put("пустой.txt", b"")
-    put("права.sh", b"#!/bin/sh\necho zor\n", mode=0o755)
+    put("права.sh", b"#!/bin/sh\necho zorcrate\n", mode=0o755)
     put("двоичный.bin", generator.randbytes(300000))
 
     # Имя длиннее 100 байт, но меньше 255: делится на prefix и name.
@@ -156,7 +156,7 @@ def main():
     # каталога, и относительный путь там уже ни на что не указывает.
     tool = os.path.abspath(sys.argv[1])
     if not os.path.exists(tool):
-        sys.exit(f"нет {tool}: соберите build-native --target zor_archive_tool")
+        sys.exit(f"нет {tool}: соберите build-native --target zorcrate_archive_tool")
 
     generator = random.Random(20261115)
     failed = 0

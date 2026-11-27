@@ -18,9 +18,9 @@
 #include <functional>
 #include <string>
 
-#include "zor/zor_status.h"
+#include "zorcrate/zorcrate_status.h"
 
-namespace zor::gui {
+namespace zorcrate::gui {
 
 // Через этот объект рабочий поток сообщает о ходе дела и узнаёт об отмене.
 class ProgressReport {
@@ -72,4 +72,4 @@ Status RunWithProgress(HWND parent, HINSTANCE instance,
                        const std::wstring& title,
                        std::function<Status(ProgressReport*)> operation);
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui

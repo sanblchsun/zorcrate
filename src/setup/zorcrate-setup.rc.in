@@ -1,0 +1,44 @@
+// Ресурсы установщика: значок, манифест, сведения о версии и груз —
+// поставляемые файлы архивом zip.
+//
+// Пути подставляет CMake при настройке сборки. Груза может не быть: без
+// -DZORCRATE_SETUP_PAYLOAD собирается установщик, который умеет всё, кроме
+// собственно установки, — так его собирают в обычной сборке, чтобы
+// ошибки в нём ловились компилятором каждый день, а не раз в выпуск.
+
+#include <windows.h>
+
+1 ICON "@ZORCRATE_ICON_DIR@/zorcrate.ico"
+
+// Номер 1 обязателен: именно его система ищет в исполняемом файле.
+1 24 "@ZORCRATE_SETUP_MANIFEST@"
+
+@ZORCRATE_SETUP_PAYLOAD_LINE@
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     @ZORCRATE_VERSION_COMMAS@
+PRODUCTVERSION  @ZORCRATE_VERSION_COMMAS@
+FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+FILEFLAGS       0
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    // 0419 — русский язык, 04B0 — кодировка Unicode.
+    BLOCK "041904B0"
+    BEGIN
+      VALUE "CompanyName",      "Zorcrate"
+      VALUE "FileDescription",  "Zorcrate — установка"
+      VALUE "FileVersion",      "@ZORCRATE_VERSION@"
+      VALUE "InternalName",     "zorcrate-setup"
+      VALUE "OriginalFilename", "zorcrate-setup.exe"
+      VALUE "ProductName",      "Zorcrate"
+      VALUE "ProductVersion",   "@ZORCRATE_VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x419, 0x4B0
+  END
+END

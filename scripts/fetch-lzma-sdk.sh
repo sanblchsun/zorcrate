@@ -11,7 +11,7 @@
 
 set -euo pipefail
 
-VERSION="${ZOR_LZMA_SDK_VERSION:-2603}"   # 26.03, как и 7z.dll в runtime/
+VERSION="${ZORCRATE_LZMA_SDK_VERSION:-2603}"   # 26.03, как и 7z.dll в runtime/
 URL="https://www.7-zip.org/a/lzma${VERSION}.7z"
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

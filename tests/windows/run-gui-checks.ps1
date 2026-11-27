@@ -6,15 +6,15 @@
 # рабочий стол есть.
 #
 # Запуск:
-#   scripts/windows/vm.sh put build-win/zor.exe C:/zortest/zor.exe
-#   scripts/windows/vm.sh put build-win/zor-gui.exe C:/zortest/zor-gui.exe
+#   scripts/windows/vm.sh put build-win/zorcrate.exe C:/zorcratetest/zorcrate.exe
+#   scripts/windows/vm.sh put build-win/zorcrate-gui.exe C:/zorcratetest/zorcrate-gui.exe
 #   scripts/windows/vm.sh put tests/windows/gui-checks-worker.ps1 \
-#                            C:/zortest/gui-checks-worker.ps1
+#                            C:/zorcratetest/gui-checks-worker.ps1
 #   scripts/windows/vm.sh script tests/windows/run-gui-checks.ps1
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
-$log = "C:\zortest\pwd\gui.log"
+$log = "C:\zorcratetest\pwd\gui.log"
 Remove-Item $log -ErrorAction SilentlyContinue
 
 # Задача выполняется от имени того, кто вошёл за консолью, а не от имени
@@ -31,9 +31,9 @@ if (-not $console) {
 }
 Write-Output "проверки выполняются в сессии $console"
 
-schtasks /create /tn ZorGuiChecks /ru $console /it /f /sc once /st 23:59 `
-  /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\zortest\gui-checks-worker.ps1" | Out-Null
-schtasks /run /tn ZorGuiChecks | Out-Null
+schtasks /create /tn ZorcrateGuiChecks /ru $console /it /f /sc once /st 23:59 `
+  /tr "powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File C:\zorcratetest\gui-checks-worker.ps1" | Out-Null
+schtasks /run /tn ZorcrateGuiChecks | Out-Null
 
 # Читаем журнал, не запрещая в него писать. Get-Content открывает файл
 # так, что запись на это время невозможна, и строка, которую сценарий
@@ -59,7 +59,7 @@ while ($waited -lt 420) {
   $waited += 2
   if ((Test-Path $log) -and (ReadLog $log) -match "проверка завершена") { break }
 }
-schtasks /delete /tn ZorGuiChecks /f | Out-Null
+schtasks /delete /tn ZorcrateGuiChecks /f | Out-Null
 
 if (-not (Test-Path $log)) {
   Write-Output "журнал не появился: задача планировщика не запустилась"

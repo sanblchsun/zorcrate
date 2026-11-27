@@ -5,7 +5,7 @@
 #include <algorithm>
 #include <vector>
 
-namespace zor {
+namespace zorcrate {
 namespace {
 
 std::string ToUtf8(const std::wstring& text) {
@@ -118,4 +118,4 @@ void Console::Line(const std::wstring& text) {
   Write(L"\r\n");
 }
 
-}  // namespace zor
+}  // namespace zorcrate

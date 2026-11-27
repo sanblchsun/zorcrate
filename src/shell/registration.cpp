@@ -6,12 +6,12 @@
 #include "platform/win/registry.h"
 #include "shell/clsid.h"
 
-namespace zor::shell {
+namespace zorcrate::shell {
 namespace {
 
-using zor::win::RegGetString;
-using zor::win::RegKeyExists;
-using zor::win::RegSetString;
+using zorcrate::win::RegGetString;
+using zorcrate::win::RegKeyExists;
+using zorcrate::win::RegSetString;
 
 // Всё пишется в ветвь всей машины, и это не прихоть.
 //
@@ -24,7 +24,7 @@ using zor::win::RegSetString;
 const HKEY kRoot = HKEY_LOCAL_MACHINE;
 
 std::wstring ClassKey() {
-  return std::wstring(L"Software\\Classes\\CLSID\\") + kZorCommandClsidText;
+  return std::wstring(L"Software\\Classes\\CLSID\\") + kZorcrateCommandClsidText;
 }
 
 // Где команда появляется. Звёздочка — любой файл, Directory — папка.
@@ -45,7 +45,7 @@ const wchar_t* const kHosts[] = {
 };
 
 std::wstring HostKey(const wchar_t* host) {
-  return std::wstring(host) + kZorVerbName;
+  return std::wstring(host) + kZorcrateVerbName;
 }
 
 // Хватает ли прав писать в ветвь машины.
@@ -72,16 +72,16 @@ Status NeedAdministrator() {
 }  // namespace
 
 Result<std::wstring> LibraryPath() {
-  const std::wstring directory = zor::win::ProgramDirectory();
+  const std::wstring directory = zorcrate::win::ProgramDirectory();
   if (directory.empty()) {
     return Fail(Error::kInternal, "не удалось узнать путь к программе");
   }
 
-  const std::wstring library = zor::win::JoinPath(directory, L"zor-shell.dll");
-  if (!zor::win::PathExists(library)) {
+  const std::wstring library = zorcrate::win::JoinPath(directory, L"zorcrate-shell.dll");
+  if (!zorcrate::win::PathExists(library)) {
     return Fail(Error::kIoOpen,
-                "рядом с программой нет zor-shell.dll (" +
-                    zor::win::WideToUtf8(library) +
+                "рядом с программой нет zorcrate-shell.dll (" +
+                    zorcrate::win::WideToUtf8(library) +
                     "): в ней и живут команды меню");
   }
   return library;
@@ -92,7 +92,7 @@ bool MenuRegistered() {
   for (const wchar_t* host : kHosts) {
     std::wstring handler;
     if (!RegGetString(kRoot, HostKey(host), nullptr, &handler) ||
-        handler != kZorCommandClsidText) {
+        handler != kZorcrateCommandClsidText) {
       return false;
     }
   }
@@ -106,30 +106,30 @@ Status RegisterMenu() {
 }
 
 Status RegisterMenu(const std::wstring& library) {
-  if (!zor::win::PathExists(library)) {
-    return Fail(Error::kIoOpen, "нет " + zor::win::WideToUtf8(library) +
+  if (!zorcrate::win::PathExists(library)) {
+    return Fail(Error::kIoOpen, "нет " + zorcrate::win::WideToUtf8(library) +
                                     ": в ней и живут команды меню");
   }
   if (!Elevated()) return NeedAdministrator();
 
   const std::wstring clsid = ClassKey();
-  ZOR_RETURN_IF_ERROR(RegSetString(kRoot, clsid, nullptr, L"Zor"));
-  ZOR_RETURN_IF_ERROR(
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(kRoot, clsid, nullptr, L"Zorcrate"));
+  ZORCRATE_RETURN_IF_ERROR(
       RegSetString(kRoot, clsid + L"\\InprocServer32", nullptr, library));
   // Потоковая модель обязательна. Без неё система считает библиотеку
   // написанной для одного-единственного потока и обращается к ней через
   // посредника: меню работает, но с задержкой на каждый щелчок.
-  ZOR_RETURN_IF_ERROR(RegSetString(kRoot, clsid + L"\\InprocServer32",
+  ZORCRATE_RETURN_IF_ERROR(RegSetString(kRoot, clsid + L"\\InprocServer32",
                                    L"ThreadingModel", L"Apartment"));
 
   // Обработчик указывается значением по умолчанию раздела: так устроен
   // shellex, имя раздела при этом служит лишь для порядка в списке.
   for (const wchar_t* host : kHosts) {
-    ZOR_RETURN_IF_ERROR(
-        RegSetString(kRoot, HostKey(host), nullptr, kZorCommandClsidText));
+    ZORCRATE_RETURN_IF_ERROR(
+        RegSetString(kRoot, HostKey(host), nullptr, kZorcrateCommandClsidText));
   }
 
-  zor::win::NotifyShellOfRegistryChange();
+  zorcrate::win::NotifyShellOfRegistryChange();
   return Status::Ok();
 }
 
@@ -137,22 +137,22 @@ Status UnregisterMenu() {
   if (!Elevated()) return NeedAdministrator();
 
   for (const wchar_t* host : kHosts) {
-    ZOR_UNUSED_OK(RegDeleteTreeW(kRoot, HostKey(host).c_str()));
+    ZORCRATE_UNUSED_OK(RegDeleteTreeW(kRoot, HostKey(host).c_str()));
     // Разделы ContextMenuHandlers и shellex могли быть созданы нами же.
     // Удаляются только опустевшие: туда пишут и другие программы.
     std::wstring key(host);
     while (!key.empty() && key.back() == L'\\') key.pop_back();
     for (int level = 0; level < 2; ++level) {
-      zor::win::RegDeleteEmptyKey(kRoot, key);
+      zorcrate::win::RegDeleteEmptyKey(kRoot, key);
       const size_t slash = key.find_last_of(L'\\');
       if (slash == std::wstring::npos) break;
       key = key.substr(0, slash);
     }
   }
-  ZOR_UNUSED_OK(RegDeleteTreeW(kRoot, ClassKey().c_str()));
+  ZORCRATE_UNUSED_OK(RegDeleteTreeW(kRoot, ClassKey().c_str()));
 
-  zor::win::NotifyShellOfRegistryChange();
+  zorcrate::win::NotifyShellOfRegistryChange();
   return Status::Ok();
 }
 
-}  // namespace zor::shell
+}  // namespace zorcrate::shell

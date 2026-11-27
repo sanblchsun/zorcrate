@@ -14,9 +14,9 @@
 #include <string>
 #include <vector>
 
-#include "zor/archive/reader.h"
+#include "zorcrate/archive/reader.h"
 
-namespace zor::win {
+namespace zorcrate::win {
 
 // Как поступать с файлом, который уже есть на диске.
 enum class OverwritePolicy {
@@ -102,4 +102,4 @@ class DiskSink : public ExtractSink {
   void* reporter_context_ = nullptr;
 };
 
-}  // namespace zor::win
+}  // namespace zorcrate::win

@@ -3,8 +3,8 @@
 #
 # Адрес и ключ задаются переменными окружения, чтобы не хранить их в
 # репозитории:
-#   ZOR_VM_HOST  — например admin@192.168.1.10
-#   ZOR_VM_KEY   — путь к закрытому ключу
+#   ZORCRATE_VM_HOST  — например admin@192.168.1.10
+#   ZORCRATE_VM_KEY   — путь к закрытому ключу
 #
 # Использование:
 #   vm.sh cmd    <команда cmd.exe>
@@ -22,18 +22,18 @@
 
 set -euo pipefail
 
-HOST="${ZOR_VM_HOST:-}"
-KEY="${ZOR_VM_KEY:-}"
+HOST="${ZORCRATE_VM_HOST:-}"
+KEY="${ZORCRATE_VM_KEY:-}"
 
 if [ -z "$HOST" ]; then
-  echo "задайте ZOR_VM_HOST, например: export ZOR_VM_HOST=admin@192.168.1.10" >&2
+  echo "задайте ZORCRATE_VM_HOST, например: export ZORCRATE_VM_HOST=admin@192.168.1.10" >&2
   exit 2
 fi
 
 SSH_OPTS=(-o StrictHostKeyChecking=no -o BatchMode=yes -o ConnectTimeout=10)
 [ -n "$KEY" ] && SSH_OPTS+=(-i "$KEY")
 
-REMOTE_DIR="C:/zortest"
+REMOTE_DIR="C:/zorcratetest"
 
 case "${1:-}" in
   cmd)
@@ -59,14 +59,14 @@ case "${1:-}" in
     timeout 900 scp "${SSH_OPTS[@]}" "$here/in-session.ps1" \
       "$HOST:$REMOTE_DIR/in-session.ps1" >/dev/null
     timeout 900 ssh "${SSH_OPTS[@]}" "$HOST" \
-      "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\zortest\\in-session.ps1 $*"
+      "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\zorcratetest\\in-session.ps1 $*"
     ;;
 
   script)
     shift
     timeout 900 scp "${SSH_OPTS[@]}" "$1" "$HOST:$REMOTE_DIR/run.ps1" >/dev/null
     timeout 900 ssh "${SSH_OPTS[@]}" "$HOST" \
-      "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\zortest\\run.ps1"
+      "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\zorcratetest\\run.ps1"
     ;;
 
   put)
@@ -86,7 +86,7 @@ case "${1:-}" in
     # у подключения по SSH своего рабочего стола нет, и окна там не видны.
     # Ключи /ru и /it обязательны — без них задача уходит не в ту сессию.
     timeout 900 ssh "${SSH_OPTS[@]}" "$HOST" \
-      "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\zortest\\capture.ps1"
+      "powershell -NoProfile -ExecutionPolicy Bypass -File C:\\zorcratetest\\capture.ps1"
     timeout 900 scp "${SSH_OPTS[@]}" "$HOST:$REMOTE_DIR/screen.png" "$output"
     echo "снимок сохранён: $output"
     ;;

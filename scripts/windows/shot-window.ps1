@@ -10,13 +10,13 @@
 # стол, что бы на них ни было открыто.
 #
 #   scripts/windows/vm.sh insession scripts/windows/shot-window.ps1 \
-#       -Theme dark -Output C:\zortest\окно.png
-#   scripts/windows/vm.sh get C:/zortest/окно.png окно.png
+#       -Theme dark -Output C:\zorcratetest\окно.png
+#   scripts/windows/vm.sh get C:/zorcratetest/окно.png окно.png
 param(
-  [string]$Program = "C:\zortest\zor-gui.exe",
+  [string]$Program = "C:\zorcratetest\zorcrate-gui.exe",
   [string]$Archive = "",
-  [string]$Class = "ZorMainWindow",
-  [string]$Output = "C:\zortest\window.png",
+  [string]$Class = "ZorcrateMainWindow",
+  [string]$Output = "C:\zorcratetest\window.png",
   # system, light, dark или пусто — не менять выбранное
   [string]$Theme = "",
   # Если задано, окну посылается эта команда меню, и снимается уже то
@@ -38,7 +38,7 @@ Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
-public class ZorShot {
+public class ZorcrateShot {
   [DllImport("user32.dll", CharSet=CharSet.Unicode)]
   public static extern IntPtr FindWindowW(string cls, string title);
   [DllImport("user32.dll")]
@@ -63,8 +63,8 @@ public class ZorShot {
 '@
 
 if ($Theme) {
-  New-Item -Path "HKCU:\Software\Zor" -Force | Out-Null
-  Set-ItemProperty -LiteralPath "HKCU:\Software\Zor" -Name Theme -Value $Theme
+  New-Item -Path "HKCU:\Software\Zorcrate" -Force | Out-Null
+  Set-ItemProperty -LiteralPath "HKCU:\Software\Zorcrate" -Name Theme -Value $Theme
 }
 
 $arguments = @()
@@ -78,27 +78,27 @@ $process = if ($arguments.Count -gt 0) {
 try {
   $window = [IntPtr]::Zero
   for ($i = 0; $i -lt 100; $i++) {
-    $window = [ZorShot]::FindWindowW($Class, [NullString]::Value)
-    if ($window -ne [IntPtr]::Zero -and [ZorShot]::IsWindowVisible($window)) { break }
+    $window = [ZorcrateShot]::FindWindowW($Class, [NullString]::Value)
+    if ($window -ne [IntPtr]::Zero -and [ZorcrateShot]::IsWindowVisible($window)) { break }
     Start-Sleep -Milliseconds 100
   }
   if ($window -eq [IntPtr]::Zero) {
     Write-Output "окно не появилось"
     exit 1
   }
-  [void][ZorShot]::SetForegroundWindow($window)
+  [void][ZorcrateShot]::SetForegroundWindow($window)
   Start-Sleep -Milliseconds 700
 
   if ($Command -ne 0) {
-    [void][ZorShot]::PostMessageW($window, 0x0111, [IntPtr]$Command,
+    [void][ZorcrateShot]::PostMessageW($window, 0x0111, [IntPtr]$Command,
                                   [IntPtr]::Zero)
     # Имя переменной не $dialog: PowerShell не различает регистр имён, и
     # она оказалась бы тем же самым ключом -Dialog, объявленным как
     # переключатель.
     $opened = [IntPtr]::Zero
     for ($i = 0; $i -lt 100; $i++) {
-      $opened = [ZorShot]::FindWindowW($DialogClass, [NullString]::Value)
-      if ($opened -ne [IntPtr]::Zero -and [ZorShot]::IsWindowVisible($opened)) {
+      $opened = [ZorcrateShot]::FindWindowW($DialogClass, [NullString]::Value)
+      if ($opened -ne [IntPtr]::Zero -and [ZorcrateShot]::IsWindowVisible($opened)) {
         break
       }
       Start-Sleep -Milliseconds 100
@@ -111,14 +111,14 @@ try {
     Start-Sleep -Milliseconds 500
   }
 
-  $width = [ZorShot]::Width($window)
-  $height = [ZorShot]::Height($window)
+  $width = [ZorcrateShot]::Width($window)
+  $height = [ZorcrateShot]::Height($window)
   $bitmap = New-Object System.Drawing.Bitmap($width, $height)
   $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
   $dc = $graphics.GetHdc()
   # 2 — рисовать вместе с содержимым, нарисованным через DirectX и
   # двойную буферизацию; без этого список выходит пустым.
-  $drawn = [ZorShot]::PrintWindow($window, $dc, 2)
+  $drawn = [ZorcrateShot]::PrintWindow($window, $dc, 2)
   $graphics.ReleaseHdc($dc)
   $graphics.Dispose()
 

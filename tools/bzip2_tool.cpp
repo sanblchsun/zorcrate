@@ -1,4 +1,4 @@
-// bzip2_tool.cpp — средство разработки: распаковывает файл .bz2 ядром Zor.
+// bzip2_tool.cpp — средство разработки: распаковывает файл .bz2 ядром Zorcrate.
 // Нужно для сверки с эталонным bunzip2 на большом числе случаев.
 //
 //   bzip2_tool <вход.bz2> <выход>
@@ -14,9 +14,9 @@
 #include <string>
 #include <vector>
 
-#include "zor/codec/bzip2.h"
-#include "zor/io/file_stream.h"
-#include "zor/io/stream.h"
+#include "zorcrate/codec/bzip2.h"
+#include "zorcrate/io/file_stream.h"
+#include "zorcrate/io/stream.h"
 
 namespace {
 
@@ -40,13 +40,13 @@ int main(int argc, char** argv) {
     if (chunk == 0) return Fail("порция нулевой длины");
   }
 
-  auto source = zor::OpenStdioFileReader(argv[1]);
+  auto source = zorcrate::OpenStdioFileReader(argv[1]);
   if (!source.ok()) return Fail(source.status().message());
 
-  auto decoder = zor::Bzip2Decoder::Create(source.value().get());
+  auto decoder = zorcrate::Bzip2Decoder::Create(source.value().get());
   if (!decoder.ok()) return Fail(decoder.status().message());
 
-  auto output = zor::CreateStdioFileWriter(argv[2]);
+  auto output = zorcrate::CreateStdioFileWriter(argv[2]);
   if (!output.ok()) return Fail(output.status().message());
 
   std::vector<uint8_t> buffer(chunk);
@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
     auto got = decoder.value()->Read(buffer.data(), buffer.size());
     if (!got.ok()) return Fail(got.status().message());
     if (got.value() == 0) break;
-    const zor::Status put = output.value()->Write(buffer.data(), got.value());
+    const zorcrate::Status put = output.value()->Write(buffer.data(), got.value());
     if (!put.ok()) return Fail(put.message());
   }
   return 0;

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-namespace zor::gui {
+namespace zorcrate::gui {
 
 // Что пользователь выбрал в диалоге.
 struct CreateArchiveRequest {
@@ -30,4 +30,4 @@ bool ShowCreateArchiveDialog(HWND parent, HINSTANCE instance,
                              const std::vector<std::wstring>& sources,
                              CreateArchiveRequest* request);
 
-}  // namespace zor::gui
+}  // namespace zorcrate::gui
